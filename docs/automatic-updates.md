@@ -89,8 +89,15 @@ Un cambio di catalogo può incrementarla anche senza nuove osservazioni.
 Lo stato operativo dell'ultimo controllo viene comunque registrato.
 
 La cache contiene le risposte originali necessarie a ricostruire l'archivio.
-Una run incompleta non pubblica il nuovo snapshot; mantiene i file scaricati
-per la successiva esecuzione. Risultati vecchi corretti oltre sette giorni non
+Un errore di acquisizione viene isolato per fonte (e per singolo CSV): le altre
+fonti proseguono. Dopo la validazione, il job importa atomicamente i dati disponibili
+e conserva quelli precedenti delle fonti non aggiornate. Registra `partial` e le
+fasi fallite in `last_run`, termina con esito non riuscito su GitHub e non avanza
+`last_success`: il recupero resta attivo. Un errore di normalizzazione o importazione
+impedisce invece la pubblicazione. Il blocco di sicurezza di un feed non viene rimosso
+automaticamente. Sportmonks conserva una propria data di sincronizzazione riuscita
+per evitare di riscaricare sempre il periodo già recuperato quando un altro feed è fermo.
+Risultati vecchi corretti oltre sette giorni non
 vengono ricontrollati automaticamente. `--seed-cache` inizializza la cache dai
 file locali: non pianificarlo nel workflow e non usarlo con copie obsolete.
 

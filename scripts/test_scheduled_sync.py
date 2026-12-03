@@ -14,6 +14,44 @@ from urllib.error import HTTPError
 
 
 class IncrementalTests(unittest.TestCase):
+    def test_blocked_archive_and_failed_csv_do_not_stop_other_sources(self):
+        store = Mock()
+        with patch('scheduled_sync.download_archive', side_effect=RuntimeError('acquisition blocked')), \
+             patch('scheduled_sync.download_csv', side_effect=[ValueError(),None,None,None,None,None]) as csv, \
+             patch('scheduled_sync.download_sportmonks') as sport:
+            failures = download(store, 2026)
+        self.assertEqual(len(failures), 2)
+        self.assertEqual(csv.call_count, 6)
+        sport.assert_called_once_with(store)
+
+    def test_partial_run_imports_but_does_not_mark_full_success(self):
+        import scheduled_sync as sync
+        from contextlib import ExitStack
+        conn = Mock()
+        conn.info.host = 'example.com'
+        conn.info.port = 5432
+        conn.execute.return_value.fetchone.return_value = (True,)
+        connection = Mock()
+        connection.__enter__ = Mock(return_value=conn)
+        connection.__exit__ = Mock(return_value=False)
+        store = Mock()
+        store.calls = {}
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(sys, 'argv', ['scheduled_sync.py']))
+            for name, value in {'connect':Mock(return_value=connection),'Store':Mock(return_value=store),
+                'load_config':Mock(),'download':Mock(return_value=[dict(stage='catalogue',reason='blocked')]),
+                'download_standings':Mock(),'download_availability':Mock(return_value={'status':'cached'}),
+                'local_snapshot':Mock(return_value={}), 'coverage':Mock(return_value={}),
+                'import_snapshot':Mock(return_value={'updated':True,'changed_fixtures':2}),
+                'write_summary':Mock()}.items():
+                stack.enter_context(patch.object(sync,name,value))
+            stack.enter_context(patch('fetch_org_standings.download'))
+            stack.enter_context(patch.object(sync.fetch_provider,'load_env'))
+            self.assertEqual(sync.main(),1)
+            sync.import_snapshot.assert_called_once()
+        self.assertFalse(any(c.args[0]=='last_success' for c in store.set.call_args_list))
+        self.assertEqual(store.set.call_args.args[1]['status'],'partial')
+
     def test_backup_guard_only_accepts_today_success_marker(self):
         now = datetime(2026,10,13,8,tzinfo=timezone.utc)
         self.assertTrue(completed_today('2026-10-13T05:30:00+00:00', now))

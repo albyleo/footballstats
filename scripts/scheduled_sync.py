@@ -69,6 +69,8 @@ def write_summary(state):
             f"Provider requests: {json.dumps({public_report(k): v for k, v in safe.get('requests', {}).items()})}", '']
     if safe.get('reason'):
         text.extend([f"Reason: {safe['reason']}", ''])
+    for failure in safe.get('failures', []):
+        text.append(f"Incomplete stage: {failure['stage']} — {failure['reason']}")
     if safe.get('availability'):
         text.extend([f"Squad availability: {safe['availability']['status']}",
                      'Missing or stale absence reports do not imply a fully available squad.', ''])
@@ -179,7 +181,26 @@ class Store:
         return envelope
 
 
+def acquire_stage(store, label, action, failures):
+    store.stage = label
+    try:
+        action()
+    except Exception as exc:
+        reason = str(exc) if type(exc) is RuntimeError else type(exc).__name__
+        failures.append(dict(stage=store.stage, reason=reason))
+        print(public_report(f'Acquisition incomplete at {store.stage}: {reason}; continuing other sources.'), flush=True)
+
+
 def download(store, season):
+    failures = []
+    acquire_stage(store, 'league catalogues', lambda: download_archive(store, season), failures)
+    for code in ('I1','E0','SP1','D1','F1','P1'):
+        acquire_stage(store, 'season CSV: ' + code, lambda code=code: download_csv(store, season, code), failures)
+    acquire_stage(store, 'Sportmonks fixtures', lambda: download_sportmonks(store), failures)
+    return failures
+
+
+def download_archive(store, season):
     today = utcnow().date()
     cutoff = today - timedelta(days=7)
     # Refresh catalogues first, then only new or recent match details.
@@ -192,18 +213,25 @@ def download(store, season):
             if not mid.isdigit(): raise ValueError('Invalid match ID')
             store.understat('getMatchData/' + mid, 'match-' + mid + '.json', match['datetime'][:10] >= cutoff.isoformat())
         print(league + ': cached completed fixtures ' + str(len(matches)), flush=True)
-    for code in ('I1','E0','SP1','D1','F1','P1'):
-        store.stage = 'season CSV: ' + code
-        path = ROOT / f'data/raw/{code}_{season}-{(season+1)%100:02}.csv'
-        checked_key=f'checked:csv:{season}:{code}'
-        checked=max(path.stat().st_mtime if path.exists() else 0,store.get(checked_key,0))
-        if path.exists() and time.time()-checked < 86400: continue
-        raw = store.fetch('csv', f'https://football-data.co.uk/mmz4281/{season%100:02}{(season+1)%100:02}/{code}.csv')
-        if not _looks_like_csv(raw): raise ValueError('Invalid CSV response')
-        if not path.exists() or raw != path.read_bytes():
-            path.parent.mkdir(parents=True,exist_ok=True)
-            tmp=path.with_suffix('.tmp');tmp.write_bytes(raw);tmp.replace(path);store.persist(path)
-        store.set(checked_key,time.time())
+
+
+def download_csv(store, season, code):
+    store.stage = 'season CSV: ' + code
+    path = ROOT / f'data/raw/{code}_{season}-{(season+1)%100:02}.csv'
+    checked_key=f'checked:csv:{season}:{code}'
+    checked=max(path.stat().st_mtime if path.exists() else 0,store.get(checked_key,0))
+    if path.exists() and time.time()-checked < 86400: return
+    raw = store.fetch('csv', f'https://football-data.co.uk/mmz4281/{season%100:02}{(season+1)%100:02}/{code}.csv')
+    if not _looks_like_csv(raw): raise ValueError('Invalid CSV response')
+    if not path.exists() or raw != path.read_bytes():
+        path.parent.mkdir(parents=True,exist_ok=True)
+        tmp=path.with_suffix('.tmp');tmp.write_bytes(raw);tmp.replace(path);store.persist(path)
+    store.set(checked_key,time.time())
+
+
+def download_sportmonks(store):
+    today = utcnow().date()
+    cutoff = today - timedelta(days=7)
     if not os.environ.get('SPORTMONKS_TOKEN'):
         raise ValueError('SPORTMONKS_TOKEN must be configured for automatic updates')
     if time.time()-store.get('checked:sportmonks',0) < 86400:
@@ -225,12 +253,13 @@ def download(store, season):
     leagues=client.get('/leagues',per_page=50,include='currentSeason')
     if leagues.get('pagination',{}).get('has_more'): raise ValueError('League catalog needs pagination')
     client.save('leagues-page-1',leagues)
-    last=store.get('last_success')
+    last=store.get('last-success:sportmonks') or store.get('last_success')
     start=min(cutoff.isoformat(),last[:10]) if last else cutoff.isoformat()
     summary=fetch_provider.sync_sportmonks(client,start,today.isoformat())
     if not summary['complete']: raise ValueError('Incomplete Sportmonks sync')
     store.persist(ROOT/'data/providers/sportmonks/sync-status.json')
     store.set('checked:sportmonks',time.time())
+    store.set('last-success:sportmonks',utcnow().isoformat())
 
 
 def download_standings(store):
@@ -326,15 +355,16 @@ def main():
             if not store.hydrate(): raise ValueError('Persistent cache empty: run --seed-cache first')
             store.set('last_run',{'status':'running','time':utcnow().isoformat(),'cached_only':args.cached_only})
             availability_status = {'status':'not_requested'}
+            failures = []
             if not args.cached_only and not args.standings_only:
                 now=utcnow();season=args.season or (now.year if now.month>=7 else now.year-1)
-                download(store,season)
+                failures.extend(download(store,season))
             if not args.cached_only:
                 store.stage = 'Sportmonks standings'
-                download_standings(store)
+                acquire_stage(store, 'Sportmonks standings', lambda: download_standings(store), failures)
                 from fetch_org_standings import download as download_org
                 store.stage = 'football-data.org standings'
-                download_org(store, ROOT, utcnow())
+                acquire_stage(store, 'football-data.org standings', lambda: download_org(store, ROOT, utcnow()), failures)
             if not args.cached_only and not args.standings_only:
                 store.stage = 'Sportmonks availability'
                 availability_status = download_availability(store)
@@ -343,13 +373,14 @@ def main():
             inventory = coverage(snapshot)
             store.stage = 'Supabase import'
             result=import_snapshot(conn,snapshot)
-            if not args.cached_only and not args.standings_only: store.set('last_success',utcnow().isoformat())
-            state = {'status':'success','stage':'complete','time':utcnow().isoformat(),'cached_only':args.cached_only,
+            if not args.cached_only and not args.standings_only and not failures: store.set('last_success',utcnow().isoformat())
+            state = {'status':'partial' if failures else 'success','stage':'complete','time':utcnow().isoformat(),'cached_only':args.cached_only,
+                     'failures':failures,
                      'requests':store.calls,'coverage':inventory,'availability':availability_status,**result}
             store.set('last_run',state)
             write_summary(state)
             print(json.dumps(public_report({'requests':store.calls,**result})),flush=True)
-            return 0
+            return 1 if failures else 0
         except Exception as exc:
             # Never emit raw provider/connection exception text or credentials.
             reason = str(exc) if type(exc) is RuntimeError else type(exc).__name__
