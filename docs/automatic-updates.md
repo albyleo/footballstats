@@ -40,13 +40,17 @@ dopo ogni importazione e i visitatori non eseguono download dai provider.
   scaricati se mancanti, oppure ricontrollati per le partite degli ultimi
   sette giorni. La cache JSON archivio integrativo ha una freschezza minima di 24 ore.
 - Sei CSV della stagione, salvati solo se il contenuto cambia.
+- CSV, risultati Sportmonks e classifiche ufficiali riusano i controlli riusciti
+  della stessa giornata UTC. Al primo job del giorno successivo ricontrollano i feed,
+  anche se un import manuale è avvenuto meno di 24 ore prima. Rimangono attivi
+  budget e cooldown condivisi. L'archivio integrativo conserva il limite di 24 ore.
 - Sportmonks: catalogo e partite concluse di Superliga/Premiership negli ultimi
   sette giorni, estesi all'ultima acquisizione riuscita in caso di interruzione.
   Oltre 99 giorni di interruzione occorre un recupero manuale a finestre.
 - API-Football non è inclusa nel job pianificato.
 - football-data.org: sei classifiche correnti (SA, PL, PD, BL1, FL1, PPL),
   autenticazione X-Auth-Token da `FOOTBALL_DATA_ORG`. Una richiesta per
-  campionato, cache 24 ore, almeno 7 secondi tra richieste e tetto condiviso
+  campionato, cache nella stessa giornata UTC, almeno 7 secondi tra richieste e tetto condiviso
   12 al giorno. Con due esecuzioni settimanali normali: 12 chiamate/settimana.
   Si accetta solo una tabella TOTAL/REGULAR_SEASON della stagione prevista;
   le posizioni non vengono ricalcolate. Nomi equivalenti espliciti e verificati,
@@ -55,9 +59,9 @@ dopo ogni importazione e i visitatori non eseguono download dai provider.
 - Pausa minima di tre secondi fra richieste; niente retry automatici.
 - Budget massimo giornaliero condiviso: archivio integrativo 250, CSV 6, Sportmonks 20.
   Sono tetti, non obiettivi di consumo. Anche richieste fallite consumano budget.
-- HTTP 403/429/503 interrompono il processo e registrano una pausa persistente,
+- HTTP 403/429/503 interrompono l'acquisizione della fonte e registrano una pausa persistente,
   rispettando Retry-After (minimo un'ora; default sei ore). Gli altri errori
-  interrompono la run senza retry. Il budget limita anche i rilanci manuali.
+  interrompono la fase senza retry. Le altre fonti proseguono. Il budget limita anche i rilanci manuali.
 - archivio integrativo: 401/403 e risposte JSON non valide/incomplete impostano anche
   `blocked:<provider>=true` su Supabase. Nessuna nuova acquisizione di rete
   viene tentata finché un amministratore non verifica la causa e rimuove il
@@ -69,7 +73,7 @@ dopo ogni importazione e i visitatori non eseguono download dai provider.
   statistiche di squadra, non osservazioni sui singoli giocatori.
 - Classifiche: il job scarica anche `/standings/seasons/{id}` per le stagioni
   correnti di Superliga e Premiership (massimo due chiamate aggiuntive, nello
-  stesso budget Sportmonks). Cache 24 ore, file `standings-<id>.json`, copie
+  stesso budget Sportmonks). Cache nella stessa giornata UTC, file `standings-<id>.json`, copie
   persistenti in sync_cache e dataset_state.metadata.standings. Una variazione
   di classifica aggiorna la revisione anche senza modifiche alle partite.
   `--standings-only` aggiorna soltanto queste risposte e importa l'archivio

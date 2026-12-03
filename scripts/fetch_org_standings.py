@@ -1,9 +1,9 @@
 """Bounded football-data.org standings acquisition using the shared Store."""
 import json
 import os
-import time
 from datetime import date
 from fetch_understat import save
+from sync_diff import checked_today
 
 COMPETITIONS = {'SA': 'Serie A', 'PL': 'Premier League', 'PD': 'La Liga',
                 'BL1': 'Bundesliga', 'FL1': 'Ligue 1', 'PPL': 'Primeira Liga'}
@@ -37,12 +37,11 @@ def normalize(payload, code):
 def download(store, root, now):
     token = os.environ.get('FOOTBALL_DATA_ORG', '').strip()
     if not token:
-        print('football-data.org: key missing; standings skipped', flush=True)
-        return
+        raise ValueError('football-data.org: key missing; standings not refreshed')
     year = now.year if now.month >= 7 else now.year - 1
     for code in COMPETITIONS:
         path = root / f'data/providers/football-data-org/standings-{code}-{year}.json'
-        if path.exists() and time.time() - path.stat().st_mtime < 86400:
+        if path.exists() and checked_today(path.stat().st_mtime, now):
             continue
         payload = json.loads(store.fetch('football-data.org',
             f'https://api.football-data.org/v4/competitions/{code}/standings',

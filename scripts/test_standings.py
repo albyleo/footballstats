@@ -72,13 +72,16 @@ class StandingsTests(unittest.TestCase):
         with self.assertRaises(ValueError): normalize(payload, 'SA')
 
     def test_org_fresh_cache_makes_no_requests(self):
+        import os
+        now = datetime(2026,10,12,8,tzinfo=timezone.utc)
         with tempfile.TemporaryDirectory() as directory, patch.dict('os.environ', {'FOOTBALL_DATA_ORG': 'secret'}):
             root = Path(directory);folder = root/'data/providers/football-data-org';folder.mkdir(parents=True)
             for code in COMPETITIONS:
                 path = folder/f'standings-{code}-2026.json';path.write_text('{}')
+                os.utime(path, (now.timestamp()-3600, now.timestamp()-3600))
                 self.assertIsNotNone(ALLOWED.fullmatch(path.relative_to(root).as_posix()))
             store = Mock()
-            download(store, root, datetime(2026,10,12,tzinfo=timezone.utc))
+            download(store, root, now)
             store.fetch.assert_not_called();store.persist.assert_not_called()
 
 

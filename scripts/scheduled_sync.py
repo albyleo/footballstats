@@ -18,7 +18,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from supabase_data import ROOT, load_config, local_snapshot, import_snapshot, connect
-from sync_diff import SYNC_LOCK
+from sync_diff import SYNC_LOCK, checked_today
 from fetch_understat import LEAGUES, save
 import fetch_provider
 from fetch_football_data import _looks_like_csv
@@ -52,6 +52,7 @@ def coverage(snapshot):
         rows.append(dict(league=league, season=season, teams=len({r['team'] for r in selected}),
                          team_rows=len(selected), player_rows=len(individual),
                          latest_match=max(r['date'] for r in selected),
+                         latest_player_match=max((r['date'] for r in individual), default=None),
                          shots_on_target=sum(r['stats'].get('shots-on-target') is not None for r in selected)))
     issues = set(warnings + [issue for row in teams for issue in row.get('player_data_issues', [])])
     return dict(leagues=rows, quality_warnings=len(issues))
@@ -74,10 +75,10 @@ def write_summary(state):
     if safe.get('availability'):
         text.extend([f"Squad availability: {safe['availability']['status']}",
                      'Missing or stale absence reports do not imply a fully available squad.', ''])
-    text.extend(['| League | Season | Teams | Team observations | Player appearances | Latest match | Shots on target coverage |',
-                 '|---|---|---:|---:|---:|---|---|'])
+    text.extend(['| League | Season | Teams | Team observations | Player appearances | Latest team match | Latest player match | Shots on target coverage |',
+                 '|---|---|---:|---:|---:|---|---|---|'])
     for row in safe.get('coverage', {}).get('leagues', []):
-        text.append(f"| {row['league']} | {row['season']} | {row['teams']} | {row['team_rows']} | {row['player_rows']} | {row['latest_match']} | {row['shots_on_target']}/{row['team_rows']} |")
+        text.append(f"| {row['league']} | {row['season']} | {row['teams']} | {row['team_rows']} | {row['player_rows']} | {row['latest_match']} | {row.get('latest_player_match') or '—'} | {row['shots_on_target']}/{row['team_rows']} |")
     text.extend(['', 'Counts refer to the imported sample, not guaranteed full-season coverage.',
                  f"Quality warnings: {safe.get('coverage', {}).get('quality_warnings', '—')}", ''])
     with Path(target).open('a', encoding='utf-8') as handle:
@@ -220,7 +221,7 @@ def download_csv(store, season, code):
     path = ROOT / f'data/raw/{code}_{season}-{(season+1)%100:02}.csv'
     checked_key=f'checked:csv:{season}:{code}'
     checked=max(path.stat().st_mtime if path.exists() else 0,store.get(checked_key,0))
-    if path.exists() and time.time()-checked < 86400: return
+    if path.exists() and checked_today(checked, utcnow()): return
     raw = store.fetch('csv', f'https://football-data.co.uk/mmz4281/{season%100:02}{(season+1)%100:02}/{code}.csv')
     if not _looks_like_csv(raw): raise ValueError('Invalid CSV response')
     if not path.exists() or raw != path.read_bytes():
@@ -234,7 +235,7 @@ def download_sportmonks(store):
     cutoff = today - timedelta(days=7)
     if not os.environ.get('SPORTMONKS_TOKEN'):
         raise ValueError('SPORTMONKS_TOKEN must be configured for automatic updates')
-    if time.time()-store.get('checked:sportmonks',0) < 86400:
+    if checked_today(store.get('checked:sportmonks',0), utcnow()):
         return
     store.stage = 'Sportmonks fixtures'
     class Sportmonks(fetch_provider.Client):
@@ -274,7 +275,7 @@ def download_standings(store):
             continue
         sid = int(season['id'])
         path = ROOT / f'data/providers/sportmonks/standings-{sid}.json'
-        if path.exists() and time.time() - path.stat().st_mtime < 86400:
+        if path.exists() and checked_today(path.stat().st_mtime, utcnow()):
             continue
         url = client.base + f'/standings/seasons/{sid}?include=season;stage;group'
         payload = json.loads(store.fetch('sportmonks', url,

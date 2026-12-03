@@ -1,7 +1,14 @@
 """Compare normalized observations without acquisition timestamps or row ordering."""
 import json
+from datetime import timezone
 
 SYNC_LOCK = 740182630
+
+
+def checked_today(timestamp, now):
+    """One official-feed check per UTC day, including after afternoon manual runs."""
+    midnight = now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    return type(timestamp) in (int, float) and midnight <= timestamp <= now.timestamp()
 
 
 def canonical(value):

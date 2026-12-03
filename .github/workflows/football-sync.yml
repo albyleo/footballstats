@@ -39,11 +39,11 @@ jobs:
         run: |
           python -m pip install uv==0.13.0
           uv sync --frozen
-      - name: Validate secrets
+      - name: Validate database secret
         run: |
           test -n "$FOOTBALL_IMPORT_DATABASE_URL"
-          test -n "$SPORTMONKS_TOKEN"
-          test -n "$FOOTBALL_DATA_ORG"
+          # Provider credentials are checked per source so one missing key
+          # cannot prevent updates from the other sources.
       - name: Acquire and import changed fixtures
         env:
           CACHED_ONLY: ${{ inputs.cached_only }}

@@ -8,12 +8,41 @@ import os
 import time
 from unittest.mock import Mock, patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
-from sync_diff import changed_fixtures
+from sync_diff import changed_fixtures, checked_today
 from scheduled_sync import ALLOWED, Store, retry_delay, download, completed_today, coverage, write_summary
 from urllib.error import HTTPError
 
 
 class IncrementalTests(unittest.TestCase):
+    def test_daily_cache_expires_before_next_scheduled_morning(self):
+        now = datetime(2026,12,4,6,15,tzinfo=timezone.utc)
+        yesterday = datetime(2026,12,3,14,30,tzinfo=timezone.utc).timestamp()
+        self.assertFalse(checked_today(yesterday, now))
+        self.assertTrue(checked_today(now.timestamp()-3600, now))
+        for value in (None, '', 0, float('nan'), now.timestamp()+1):
+            self.assertFalse(checked_today(value, now))
+
+    def test_next_morning_refreshes_csv_after_manual_afternoon_run(self):
+        import scheduled_sync as sync
+        now = datetime(2026,12,4,6,15,tzinfo=timezone.utc)
+        yesterday = datetime(2026,12,3,14,30,tzinfo=timezone.utc).timestamp()
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); (root/'data/raw').mkdir(parents=True)
+            path=root/'data/raw/I1_2026-27.csv'
+            path.write_bytes(b'old response'); os.utime(path,(yesterday,yesterday))
+            store=Mock(); store.get.return_value=yesterday
+            store.fetch.return_value=b'Div,Date,HomeTeam,AwayTeam,FTHG,FTAG\nI1,03/12/2026,A,B,1,0\n'
+            with patch.object(sync,'ROOT',root),patch.object(sync,'utcnow',return_value=now):
+                sync.download_csv(store,2026,'I1')
+            store.fetch.assert_called_once()
+            store.persist.assert_called_once_with(path)
+
+    def test_missing_standings_key_is_an_explicit_failure(self):
+        from fetch_org_standings import download
+        with patch.dict(os.environ, {'FOOTBALL_DATA_ORG':''}):
+            with self.assertRaises(ValueError):
+                download(Mock(),Path('.'),datetime.now(timezone.utc))
+
     def test_blocked_archive_and_failed_csv_do_not_stop_other_sources(self):
         store = Mock()
         with patch('scheduled_sync.download_archive', side_effect=RuntimeError('acquisition blocked')), \
@@ -65,6 +94,7 @@ class IncrementalTests(unittest.TestCase):
                                          {**base,'id':2,'team':'B','name':'B','stats':{'shots-on-target':0}}],warnings=[])
         data = coverage(snapshot)
         self.assertEqual(data['leagues'][0]['shots_on_target'], 1)
+        self.assertIsNone(data['leagues'][0]['latest_player_match'])
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory)/'summary.md'
             with patch.dict(os.environ, {'GITHUB_STEP_SUMMARY':str(target)}):
