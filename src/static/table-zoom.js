@@ -29,10 +29,7 @@
     const plus = button('+', 'Aumenta zoom tabella');
     const reset = button('100%', 'Ripristina zoom al 100%');
     reset.className = 'table-zoom-reset';
-    const hint = document.createElement('span');
-    hint.className = 'table-zoom-hint';
-    hint.textContent = 'Pizzica con due dita o usa Ctrl + rotella';
-    panel.append(minus, output, plus, reset, hint);
+    panel.append(minus, output, plus, reset);
     tools.append(toggle, panel);
     viewport.before(tools);
     const setOpen = open => {
