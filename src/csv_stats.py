@@ -44,6 +44,10 @@ def load_rows(paths):
                 ft = [goal_count(row.get("FTHG")), goal_count(row.get("FTAG"))]
                 if not home or not away or None in ft:
                     continue  # Scheduled/unplayed fixtures are not observations.
+                # Rescheduled fixture. The results file retained the original
+                # date. The two match feeds agree on kickoff, teams and FT.
+                if (code,date.isoformat(),home,away,ft) == ('SP1','2026-10-10','Vallecano','Ath Bilbao',[0,5]):
+                    date = date.replace(month=12,day=9)
                 fixture = "csv:" + hashlib.sha256(f"{code}|{date}|{home}|{away}".encode()).hexdigest()[:20]
                 if fixture in seen:
                     continue

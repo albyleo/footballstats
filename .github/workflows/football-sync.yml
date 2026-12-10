@@ -56,3 +56,16 @@ jobs:
           else
             uv run --frozen python scripts/scheduled_sync.py
           fi
+      - name: Complete team and player statistics
+        if: ${{ !cancelled() && inputs.cached_only != true }}
+        env:
+          PITCHAPI_API_KEY: ${{ secrets.PITCHAPI_API_KEY }}
+        run: |
+          if [ -z "$PITCHAPI_API_KEY" ]; then
+            echo "::error::Missing Actions secret PITCHAPI_API_KEY"
+            exit 1
+          fi
+          uv run --frozen python scripts/sync_pitchapi.py --max-requests 240
+      - name: Check published team and player coverage
+        if: ${{ !cancelled() }}
+        run: uv run --frozen python scripts/check_coverage.py

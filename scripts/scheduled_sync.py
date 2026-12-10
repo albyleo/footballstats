@@ -20,12 +20,13 @@ from urllib.request import Request, urlopen
 from supabase_data import ROOT, load_config, local_snapshot, import_snapshot, connect
 from sync_diff import SYNC_LOCK, checked_today
 from fetch_understat import LEAGUES, save
+import archive_payload as archive
 import fetch_provider
 from fetch_football_data import _looks_like_csv
 from psycopg.types.json import Jsonb
 from public_report import public_report
 
-LIMITS = {'understat': 250, 'csv': 6, 'sportmonks': 20, 'football-data.org': 12}
+LIMITS = {'understat': 250, 'csv': 6, 'sportmonks': 20, 'football-data.org': 12, 'pitchapi': 3000}
 ALLOWED = re.compile(r'data/(?:providers/football-data-org/standings-(?:SA|PL|PD|BL1|FL1|PPL)-\d{4}\.json|raw/(?:I1|E0|SP1|D1|F1|P1)_20\d\d-\d\d\.csv|providers/understat/(?:league-(?:Serie_A|EPL|La_liga|Bundesliga|Ligue_1)-\d{4}|match-\d+)\.json|providers/sportmonks/(?:match-\d+|leagues-page-\d+|standings-\d+|sync-status|availability)\.json)\Z')
 
 
@@ -150,6 +151,12 @@ class Store:
             time.sleep(delay)
         self.last_request = time.monotonic()
         try:
+            if provider == 'understat':
+                try:
+                    return archive.read_response(Request(url, headers=headers or {}))
+                except archive.InvalidFeed:
+                    self.set('blocked:understat', True)
+                    raise RuntimeError('understat: unexpected response; manual review required') from None
             with urlopen(Request(url, headers=headers or {'User-Agent':'Mozilla/5.0'}), timeout=30) as response:
                 raw = response.read(20_000_001)
             if len(raw) > 20_000_000:
@@ -163,20 +170,20 @@ class Store:
             raise RuntimeError(f'{provider}: HTTP {exc.code}; no automatic retries') from None
 
     def understat(self, route, filename, refresh):
+        archive.require(filename == archive.filename(route))
         path = ROOT / 'data/providers/understat' / filename
         if path.exists() and (not refresh or time.time() - path.stat().st_mtime < 86400):
             return json.loads(path.read_text(encoding='utf-8'))
         url = 'https://understat.com/' + route
         raw = self.fetch('understat', url, {'User-Agent':'MyComboDataSync/1.0', 'Accept':'application/json', 'X-Requested-With':'XMLHttpRequest'})
         try:
-            data = json.loads(raw)
-        except (ValueError, UnicodeError):
+            data = archive.sports_data(raw, route)
+        except archive.InvalidFeed:
+            if archive.maintenance_notice(raw):
+                self.set('cooldown:understat', (utcnow() + timedelta(days=3)).timestamp())
+                raise RuntimeError('understat: announced maintenance; next check after 72 hours') from None
             self.set('blocked:understat', True)
             raise RuntimeError('understat: unexpected response; manual review required') from None
-        required = ('dates','teams','players') if route.startswith('getLeagueData/') else ('rosters','shots')
-        if not isinstance(data,dict) or not all(k in data for k in required):
-            self.set('blocked:understat', True)
-            raise RuntimeError('understat: incomplete response; manual review required')
         envelope = dict(provider='understat',source_url=url,fetched_at=utcnow().isoformat(),data=data)
         save(path, envelope); self.persist(path)
         return envelope

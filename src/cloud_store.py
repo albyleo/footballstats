@@ -25,10 +25,10 @@ def connect(variable):
         raise StorageUnavailable('Connessione al database non disponibile.') from None
 
 
-def read_snapshot():
+def read_snapshot(variable='FOOTBALL_DATABASE_URL'):
     import psycopg
     try:
-        with connect('FOOTBALL_DATABASE_URL') as conn:
+        with connect(variable) as conn:
             conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
             conn.execute("SET LOCAL statement_timeout = '15s'")
             state = conn.execute('SELECT revision, metadata FROM football.dataset_state WHERE id=1').fetchone()
@@ -36,8 +36,12 @@ def read_snapshot():
                 raise StorageUnavailable('Schema database non inizializzato.')
             players = [r[0] for r in conn.execute('SELECT payload FROM football.player_match_stats ORDER BY provider,fixture_id,player_id,team_id')]
             teams = [r[0] for r in conn.execute('SELECT payload FROM football.team_match_stats ORDER BY provider,fixture_id,team_id')]
+            sheets = []
+            if conn.execute("SELECT to_regclass('football.pitch_match_archive')").fetchone()[0]:
+                sheets = [dict(payload,acquired_at=when.isoformat()) for payload,when in conn.execute(
+                    'SELECT payload,acquired_at FROM football.pitch_match_archive ORDER BY fixture_id')]
             meta = state[1]
-            return dict(revision=state[0], players=players, teams=teams,
+            return dict(revision=state[0], players=players, teams=teams, pitch_reports=sheets,
                         standings=meta.get('standings', {}), upcoming=meta.get('upcoming', []), availability=meta.get('availability', {}),
                         warnings=meta.get('warnings', []), sync=meta.get('sync'),
                         catalog={int(k): v for k,v in meta.get('catalog', {}).items()})

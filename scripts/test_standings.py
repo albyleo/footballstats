@@ -71,6 +71,13 @@ class StandingsTests(unittest.TestCase):
         payload = self.org_payload();payload['standings'][0]['group'] = 'Group A'
         with self.assertRaises(ValueError): normalize(payload, 'SA')
 
+    def test_org_preserves_official_tied_ranks_for_distinct_teams(self):
+        payload = self.org_payload()
+        table = payload['standings'][0]['table']
+        table.append({**table[0], 'team': {'id': 2, 'name': 'Second club'}})
+        rows, _ = normalize(payload, 'SA')
+        self.assertEqual([(r['team_id'], r['position']) for r in rows], [(1, 4), (2, 4)])
+
     def test_org_fresh_cache_makes_no_requests(self):
         import os
         now = datetime(2026,10,12,8,tzinfo=timezone.utc)

@@ -4,6 +4,7 @@ import math
 import statistics
 
 import provider_stats
+import pitch_stats
 import upcoming
 import understat_stats
 import matchup_stats
@@ -44,6 +45,7 @@ def observations(snapshot=None):
                 'corners-conceded': opponent_stats.get('corners'),
                 'first-half-goals-conceded': opponent_stats.get('first-half-goals')}})
     players, teams, extra = understat_stats.merge_sources(players, enriched)
+    players, teams = pitch_stats.merge(players, teams, pitch_stats.reports(snapshot))
     return players, teams, sorted(set(warnings + extra))
 
 
@@ -122,7 +124,7 @@ def report(kind='teams', league='', season='', entity='', compare='', metric='xg
     players, teams, warnings = observations(snapshot)
     rows = players if kind == 'players' else teams
     if kind == 'players':
-        rows = [r for r in rows if number(r.get('minutes')) is not None and r['minutes'] > 0]
+        rows = [r for r in rows if pitch_stats.appeared(r)]
     leagues = sorted({r['league'] for r in rows})
     league = league or (leagues[0] if leagues else '')
     seasons = sorted({r['season'] for r in rows if r['league'] == league}, reverse=True)

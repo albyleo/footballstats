@@ -5,7 +5,7 @@ from collections import defaultdict
 def season_lineups(players, teams, *, combine_sources=False):
     key = lambda r: ((r['league'], r['season'], r['team']) if combine_sources
                      else (r['provider'], r['league'], r['season'], r['team']))
-    identity = lambda r, pid: (r['provider'], pid) if combine_sources else pid
+    identity = lambda r, pid: (r.get('starter_providers',{}).get(pid,r.get('profile_provider',r['provider'])), pid) if combine_sources else pid
     starters = lambda r: {identity(r, pid) for pid in r.get('starters', [])}
     groups = defaultdict(list)
     names = { (key(p), identity(p, p['id'])): p['name'] for p in players }

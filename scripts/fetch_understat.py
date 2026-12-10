@@ -1,14 +1,14 @@
 """Manual, cached acquisition of public Understat match data (no API keys)."""
 import argparse
 from datetime import datetime, timezone
-import gzip
+import archive_payload as archive
 import json
 from pathlib import Path
 import time
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 ROOT = Path(__file__).resolve().parents[1] / 'data/providers/understat'
-LEAGUES = ('Serie_A', 'EPL', 'La_liga', 'Bundesliga', 'Ligue_1')
+LEAGUES = archive.LEAGUES
 
 
 def save(path, value):
@@ -23,6 +23,7 @@ class Client:
         self.root, self.budget, self.calls = root, budget, 0
 
     def get(self, route, filename, refresh=False):
+        archive.require(filename == archive.filename(route))
         path = self.root / filename
         if path.exists() and not refresh:
             return json.loads(path.read_text(encoding='utf-8'))
@@ -34,14 +35,7 @@ class Client:
         url = 'https://understat.com/' + route
         request = Request(url, headers={'User-Agent': 'Mozilla/5.0',
                                        'X-Requested-With': 'XMLHttpRequest'})
-        with urlopen(request, timeout=30) as response:
-            raw = response.read()
-        if raw[:2] == b'\x1f\x8b':
-            raw = gzip.decompress(raw)
-        data = json.loads(raw)
-        required = ('dates', 'teams', 'players') if route.startswith('getLeagueData/') else ('rosters', 'shots')
-        if not isinstance(data, dict) or not all(key in data for key in required):
-            raise ValueError('Risposta Understat incompleta; file precedente conservato.')
+        data = archive.sports_data(archive.read_response(request), route)
         envelope = dict(provider='understat', source_url=url,
                         fetched_at=datetime.now(timezone.utc).isoformat(), data=data)
         save(path, envelope)

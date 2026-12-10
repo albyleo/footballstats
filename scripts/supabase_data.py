@@ -10,6 +10,7 @@ from urllib.parse import urlsplit, urlunsplit, quote
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 import provider_stats
+import pitch_stats
 import standings
 import upcoming
 import availability
@@ -34,7 +35,7 @@ def load_config():
 def local_snapshot():
     players, teams, warnings = provider_stats.dataset()
     status = provider_stats.ROOT / 'sync-status.json'
-    return dict(players=players, teams=teams, warnings=warnings,
+    return dict(players=players, teams=teams, warnings=warnings, pitch_reports=pitch_stats.reports(None),
                 standings=standings.load(), upcoming=upcoming.load(), availability=availability.load(),
                 catalog=provider_stats.catalog(),
                 sync=json.loads(status.read_text()) if status.exists() else None)

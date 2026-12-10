@@ -14,6 +14,18 @@ from urllib.error import HTTPError
 
 
 class IncrementalTests(unittest.TestCase):
+    def test_announced_maintenance_expires_but_unknown_html_stays_blocked(self):
+        for body, key in [(b'<title>Understat.com</title>We will come back soon', 'cooldown:understat'),
+                          (b'<html>Access denied</html>', 'blocked:understat')]:
+            with self.subTest(key=key):
+                store = Store(Mock())
+                store.fetch = Mock(return_value=body)
+                store.set = Mock()
+                with self.assertRaises(RuntimeError):
+                    store.understat('getLeagueData/La_liga/2099', 'league-La_liga-2099.json', True)
+                self.assertEqual(store.set.call_args.args[0], key)
+                store.fetch.assert_called_once()
+
     def test_daily_cache_expires_before_next_scheduled_morning(self):
         now = datetime(2026,12,4,6,15,tzinfo=timezone.utc)
         yesterday = datetime(2026,12,3,14,30,tzinfo=timezone.utc).timestamp()
@@ -144,7 +156,7 @@ class IncrementalTests(unittest.TestCase):
     def test_rate_limit_stops_and_persists_cooldown(self):
         store=Store(Mock());store.reserve=Mock();store.set=Mock()
         error=HTTPError('https://example.com',429,'limited',{'Retry-After':'7200'},None)
-        with patch('scheduled_sync.urlopen',side_effect=error) as call:
+        with patch('scheduled_sync.archive.read_response',side_effect=error) as call:
             with self.assertRaises(RuntimeError):store.fetch('understat','https://example.com')
         call.assert_called_once();store.reserve.assert_called_once_with('understat')
         self.assertEqual(store.set.call_args.args[0],'cooldown:understat')
@@ -152,13 +164,13 @@ class IncrementalTests(unittest.TestCase):
     def test_exhausted_budget_never_calls_provider(self):
         store=Store(Mock());store.get=Mock(return_value=0)
         store.conn.execute.return_value.fetchone.return_value=None
-        with patch('scheduled_sync.urlopen') as call:
+        with patch('scheduled_sync.archive.read_response') as call:
             with self.assertRaises(RuntimeError):store.fetch('understat','https://example.com')
         call.assert_not_called()
 
     def test_persistent_block_never_calls_provider(self):
         store=Store(Mock());store.get=Mock(return_value=True)
-        with patch('scheduled_sync.urlopen') as call:
+        with patch('scheduled_sync.archive.read_response') as call:
             with self.assertRaisesRegex(RuntimeError,'manual review'):
                 store.fetch('understat','https://example.com')
         call.assert_not_called();store.conn.execute.assert_not_called()
@@ -166,7 +178,7 @@ class IncrementalTests(unittest.TestCase):
     def test_forbidden_sets_persistent_block(self):
         store=Store(Mock());store.reserve=Mock();store.set=Mock()
         error=HTTPError('https://example.com',403,'forbidden',{},None)
-        with patch('scheduled_sync.urlopen',side_effect=error):
+        with patch('scheduled_sync.archive.read_response',side_effect=error):
             with self.assertRaises(RuntimeError):store.fetch('understat','https://example.com')
         store.set.assert_any_call('blocked:understat',True)
 

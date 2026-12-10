@@ -5,6 +5,7 @@ from collections import defaultdict
 from functools import lru_cache
 from pathlib import Path
 import csv_stats
+import pitch_stats
 import understat_stats
 import standings
 import upcoming
@@ -50,6 +51,8 @@ def input_revision(root=None, include_status=True):
     paths = sorted(root.glob("match-*.json")) + sorted(root.glob("leagues-page-*.json")) + sorted(root.glob("standings-*.json")) + standings.files() + csv_stats.files() + understat_stats.files()
     if availability.PATH.exists():
         paths.append(availability.PATH)
+    if include_status:
+        paths.extend(pitch_stats.files())
     if include_status and (root / "sync-status.json").exists():
         paths.append(root / "sync-status.json")
     signature = []
@@ -148,6 +151,7 @@ def report(kind="players", metric="shots-on-target", league="", season="", min_m
         raise ValueError("Tipo o metrica non valida")
     players, teams, warnings = dataset() if snapshot is None else (snapshot['players'], snapshot['teams'], snapshot['warnings'])
     players, teams, merge_warnings = understat_stats.merge_sources(players, with_goals_conceded(teams))
+    players, teams = pitch_stats.merge(players, teams, pitch_stats.reports(snapshot))
     league_positions = standings.index(standings.load() if snapshot is None else snapshot.get('standings', {})) if kind == 'teams' else {}
     next_games = upcoming.index(upcoming.load() if snapshot is None else snapshot.get('upcoming', [])) if kind == 'teams' else {}
     lineups = season_lineups(players, teams, combine_sources=True) if kind == 'teams' else {}
@@ -157,14 +161,21 @@ def report(kind="players", metric="shots-on-target", league="", season="", min_m
                 if (not league or r["league"] == league) and (not season or r["season"] == season)
                 and (not team or r["team"] == team)]
     groups = defaultdict(list)
+    team_games = defaultdict(set)
+    observed_games = defaultdict(set)
+    if kind == "players":
+        for r in teams:
+            team_games[r["league"], r["season"], r["team"]].add((r["provider"], r["fixture"]))
     for row in selected:
-        if kind == "players" and not (row["minutes"] is not None and row["minutes"] > 0):
+        if kind == "players" and not pitch_stats.appeared(row):
             continue
         # Source reconciliation already selected one observation per fixture.
         # A CSV-only game must not split a team's season into another table row.
         key = ((row['league'], row['season'], row['team']) if kind == 'teams'
-               else (row['provider'], row['id'], row['team'], row['league'], row['season']))
+               else (row.get('profile_provider',row['provider']), row['id'], row['team'], row['league'], row['season']))
         groups[key].append(row)
+        if kind == "players":
+            observed_games[row["league"], row["season"], row["team"]].add((row.get("fixture_provider",row["provider"]), row["fixture"]))
     result = []
     for rows in groups.values():
         rows = sorted(rows, key=lambda r: (r["date"], str(r["fixture"])), reverse=True)
@@ -172,9 +183,11 @@ def report(kind="players", metric="shots-on-target", league="", season="", min_m
             rows = rows[:last_n]
         known = [r for r in rows if r["stats"].get(metric) is not None]
         total = sum(r["stats"][metric] for r in known) if known else None
-        minutes = sum(r["minutes"] or 0 for r in rows) if kind == "players" else None
-        paired_minutes = sum(r["minutes"] for r in known) if kind == "players" else 0
-        if kind == "players" and minutes < min_minutes:
+        timed = [r for r in rows if (r.get('minutes') or 0)>0] if kind == 'players' else []
+        minutes = sum(r['minutes'] for r in timed) if timed else None
+        paired = [r for r in timed if r['stats'].get(metric) is not None]
+        paired_minutes = sum(r['minutes'] for r in paired)
+        if kind == "players" and (minutes or 0) < min_minutes:
             continue
         first = rows[0]
         if search and search.casefold() not in (first["name"] + " " + first["team"]).casefold():
@@ -186,7 +199,10 @@ def report(kind="players", metric="shots-on-target", league="", season="", min_m
         if kind == "teams" and len(rows) >= 2 and rows[0]['provider'] == rows[1]['provider'] and all(len(r.get("starters", [])) == 11 for r in rows[:2]):
             same_starters = len(set(rows[0]["starters"]) & set(rows[1]["starters"]))
         next_fixture = upcoming.lookup(next_games, first)
+        club = (first["league"], first["season"], first["team"])
         result.append({"name": first["name"], "team": first["team"], "league": first["league"],
+                       "club_games": len(team_games[club]) if kind == "players" else None,
+                       "club_games_with_players": len(team_games[club] & observed_games[club]) if kind == "players" else None,
                        "entity_id": identity(first, kind),
                        "next_fixture": next_fixture,
                        "lineup_search": upcoming.lineup_search(first, next_fixture) if kind == 'teams' else None,
@@ -194,7 +210,8 @@ def report(kind="players", metric="shots-on-target", league="", season="", min_m
                        "provider": first["provider"],
                        "season": first["season"], "matches": len(rows), "covered": len(known),
                        "minutes": minutes, "total": total,
-                       "per90": round(total * 90 / paired_minutes, 2) if paired_minutes and total is not None else None,
+                       "minutes_covered": len(timed),
+                       "per90": round(sum(r['stats'][metric] for r in paired) * 90 / paired_minutes, 2) if paired_minutes else None,
                        "per_match": round(total / len(known), 2) if known else None,
                        "starts": sum(r.get("starter", False) for r in rows) if kind == "players" else None,
                        "totals": totals, "coverage": coverage, "paired_minutes": paired_minutes,
@@ -218,10 +235,10 @@ def report(kind="players", metric="shots-on-target", league="", season="", min_m
             "players": len({r["id"] for r in players if r.get("league_id") == lid and (r["minutes"] or 0) > 0})})
     for code, (name, country) in csv_stats.LEAGUES.items():
         loaded = [r for r in teams if r.get("league_id") in (f"csv:{code}", f"understat:{code}")]
-        individual = [r for r in players if r.get('league_id') == f'understat:{code}' and (r['minutes'] or 0) > 0]
+        individual = [r for r in players if r['league'] == name and pitch_stats.appeared(r)]
         if loaded:
             coverage_cards.append({"id": f"csv:{code}", "name": name, "country": country,
-                "provider": "Understat + football-data.co.uk" if individual else "football-data.co.uk", "scope": "players_and_teams" if individual else "teams",
+                "provider": "Archivio partite" if individual else "football-data.co.uk", "scope": "players_and_teams" if individual else "teams",
                 "season": ", ".join(sorted({r["season"] for r in loaded})),
                 "matches": len({r["fixture"] for r in loaded}), "teams": len({r["team"] for r in loaded}),
                 "players": len({r['id'] for r in individual}), "latest_match": max(r["date"] for r in loaded),
@@ -242,6 +259,6 @@ def report(kind="players", metric="shots-on-target", league="", season="", min_m
             "updated": max((r["fetched_at"] for r in selected), default=None),
             "warnings": warnings,
             "metric_coverage": {k: sum(r["stats"].get(k) is not None for r in selected) for k in METRICS},
-            "total_players": len({(r['provider'], r["id"]) for r in players if (r["minutes"] or 0) > 0}),
+            "total_players": len({(r.get('profile_provider',r['provider']), r["id"]) for r in players if pitch_stats.appeared(r)}),
             "total_teams": len({(r['league'], r['team']) for r in teams}),
             "availability": "Assenze e infortuni non acquisiti. Titolarità riferita solo alle partite del campione; nessuna stima di forma fisica."}

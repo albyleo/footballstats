@@ -106,7 +106,7 @@ class UnderstatTests(unittest.TestCase):
         self.assertTrue(w)
 
     def test_cache_and_zero_budget_never_make_network_calls(self):
-        with tempfile.TemporaryDirectory() as directory, patch('fetch_understat.urlopen') as request:
+        with tempfile.TemporaryDirectory() as directory, patch('fetch_understat.archive.read_response') as request:
             root = Path(directory)
             (root / 'match-1.json').write_text(json.dumps({'data': 'saved'}))
             client = Client(root, budget=0)

@@ -160,12 +160,31 @@ def merge_sources(players, teams):
         return (row['league'], row['season'], row['date'], row['team'], row.get('opponent'))
     csv = {key(r): r for r in teams if r['provider'] == 'football-data.co.uk'}
     rejected, warnings = set(), []
+    # A timezone discrepancy or reversed venue can otherwise count a fixture
+    # twice. Keep the results archive's version and wait for a matching sheet.
+    by_pair = defaultdict(list)
+    for r in csv.values():
+        by_pair[r['league'],r['season'],r['team'],r.get('opponent')].append(r)
+    conflicts = set()
     for row in teams:
-        if row['provider'] == 'understat' and (original := csv.get(key(row))):
+        if row['provider'] != 'understat':
+            continue
+        if original := csv.get(key(row)):
             if original['stats'].get('goals') != row['stats'].get('goals'):
                 rejected.add(row['fixture'])
+            elif original.get('venue') != row.get('venue'):
+                conflicts.add(row['fixture'])
+        elif row.get('venue') and row.get('opponent'):
+            pair = (row['league'],row['season'],row['team'],row['opponent'])
+            for candidate in by_pair.get(pair,[]):
+                if (row['venue']==candidate.get('venue') and
+                        abs((date.fromisoformat(row['date'])-date.fromisoformat(candidate['date'])).days)==1):
+                    conflicts.add(row['fixture'])
     if rejected:
         warnings.append(f'Conflitti FT tra fonti: {len(rejected)} partite Understat escluse.')
+    if conflicts:
+        warnings.append(f'Data o campo discordanti in {len(conflicts)} gare. Usato il calendario dei risultati.')
+        rejected.update(conflicts)
     used, result = set(), []
     for row in teams:
         if row['provider'] != 'understat':

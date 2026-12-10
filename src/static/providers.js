@@ -127,7 +127,7 @@ function renderTable(all = false) {
   const table = document.createElement('table'), head = document.createElement('thead'), header = document.createElement('tr');
   table.className = player ? 'players-table' : 'teams-table';
   const caption = document.createElement('caption'); caption.className = 'sr-only'; caption.textContent = `${player ? 'Giocatori' : 'Squadre'}: ${metricName}`; table.append(caption);
-  const columns = detail ? [player?'Giocatore':'Squadra','Campionato',metricName,player?'Per 90′ osservati':'Media per partita',player?'Minuti osservati':'Partite con dato',player?'Presenze':'Partite',player?'Minuti totali':'Ultimi risultati',player?'Da titolare':'Base titolare stagionale'] : [player?'Giocatore':'Squadra',player?'Squadra':'Campionato',...keys.map(k=>latest.metrics[k]),player?'Minuti':'Ultimi risultati',player?'Presenze':'Partite',player?'Da titolare':'Base titolare stagionale'];
+  const columns = detail ? [player?'Giocatore':'Squadra','Campionato',metricName,player?'Per 90′ osservati':'Media per partita',player?'Minuti osservati':'Partite con dato',player?'Presenze osservate':'Partite',player?'Minuti totali':'Ultimi risultati',player?'Da titolare (osservate)':'Base titolare stagionale'] : [player?'Giocatore':'Squadra',player?'Squadra':'Campionato',...keys.map(k=>latest.metrics[k]),player?'Minuti':'Ultimi risultati',player?'Presenze osservate':'Partite',player?'Da titolare (osservate)':'Base titolare stagionale'];
   if (!player) {
     columns.splice(1,1);
     columns.splice(1,0,'Prossimo avversario (campionato)','Posizione in classifica');
@@ -144,6 +144,8 @@ function renderTable(all = false) {
   page = Math.min(page, Math.max(0, Math.ceil(latest.rows.length/size)-1));
   for (const row of (all === true ? latest.rows : latest.rows.slice(page*size,(page+1)*size))) {
     const tr = document.createElement('tr');
+    const clubCoverage = player && row.club_games_with_players < row.club_games ? `Dati giocatori in ${row.club_games_with_players}/${row.club_games} gare stagionali della squadra` : null;
+    const minuteCoverage = player && row.minutes_covered < row.matches ? `Minuti in ${row.minutes_covered}/${row.matches} presenze` : null;
     profileCell(tr,row,player,detail,all === true);
     if (player) cell(tr,'td',!detail?row.team:row.league,!detail?row.league:row.season).classList.add('entity-context');
     if (!player) {
@@ -157,12 +159,12 @@ function renderTable(all = false) {
       cell(tr,'td',row.total,`${row.covered}/${row.matches} con dato`).className='metric-cell';
       cell(tr,'td',player?row.per90:row.per_match,row.covered<row.matches?'Copertura parziale':null);
       cell(tr,'td',player?row.paired_minutes:row.covered);
-      cell(tr,'td',row.matches);
-      if (player) cell(tr,'td',row.minutes); else formCell(tr,row.form);
+      cell(tr,'td',row.matches,clubCoverage);
+      if (player) cell(tr,'td',row.minutes,minuteCoverage); else formCell(tr,row.form);
     } else {
       keys.forEach(k=> {const c=cell(tr,'td',row.totals[k],`${row.coverage[k]}/${row.matches} con dato`);if(k===metric)c.className='metric-cell';});
-      if (player) cell(tr,'td',row.minutes); else formCell(tr,row.form);
-      cell(tr,'td',row.matches);
+      if (player) cell(tr,'td',row.minutes,minuteCoverage); else formCell(tr,row.form);
+      cell(tr,'td',row.matches,clubCoverage);
     }
     if (player) cell(tr,'td',row.starts); else lineupCell(tr,row,all === true);
     if (!player) cell(tr,'td',row.league,row.season).classList.add('league-column');
