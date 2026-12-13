@@ -1,0 +1,4 @@
+# Offline training only. The web app reads the published estimates.
+lightgbm==4.6.0
+numpy==2.3.5
+scipy==1.16.3

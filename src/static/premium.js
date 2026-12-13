@@ -44,7 +44,10 @@ function render(){
   const s=a.summary,unit=ratioKeys.includes(f.metric)?'rapporto aggregato':f.basis==='per90'?'per 90′':'per partita/presenza';
   $('scope').textContent=f.kind==='teams'?'SQUADRA':'GIOCATORE';$('title').textContent=a.name;
   $('subtitle').textContent=`${a.team} · ${a.league} · ${a.season} · ${data.metrics[f.metric]} (${unit})`;
-  $('next-fixture').hidden=f.kind!=='teams';$('next-fixture').textContent='Prossimo avversario (campionato): '+nextFixture(a);
+  $('fixture-panel').hidden=f.kind!=='teams';
+  $('next-fixture').textContent='Prossimo avversario (campionato): '+nextFixture(a);
+  const forecastParams=new URLSearchParams({league:a.league,season:a.season,team:a.team});
+  $('forecast-team').href=$('forecast-link').href='/premium/forecasting?'+forecastParams;
   $('freshness').textContent=`Ultima partita in archivio: ${date(a.latest)}`;
   $('status').textContent=`${coverage(s)} · dati salvati · nessuna chiamata ai feed`;
   $('kpis').replaceChildren(kpi('Periodo selezionato',s.mean,coverage(s)),kpi('Stagione / campo selezionato',a.season_summary.mean,coverage(a.season_summary)),kpi('Ultime 5 caricate',a.last5.mean,coverage(a.last5)),kpi('Ultime 10 caricate',a.last10.mean,coverage(a.last10)));

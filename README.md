@@ -28,6 +28,7 @@ Una nuova installazione parte senza dati reali: JSON/CSV scaricati, database e c
 - Base titolare stagionale e confronto con l'ultima formazione acquisita.
 - Esportazione delle tabelle in Excel.
 - Premium Analytics in anteprima gratuita su `/premium`: casa/trasferta, schede con grafici e medie mobili, confronto tra profili, qualità dei tiri e frequenza/variabilità. [Metodologia e configurazione](docs/premium-analytics.md).
+- [Premium Forecasting](docs/premium-analytics.md#premium-forecasting) su `/premium/forecasting` con Elo, Dixon-Coles, LightGBM, multigol e quote storiche.
 
 I valori mancanti sono indicati con “—”, mai sostituiti con zero. Totali e medie si riferiscono ai dati osservati; i valori per 90 minuti usano soltanto i minuti associati alla metrica. Gli xG descrivono le occasioni osservate e non sono previsioni del prossimo risultato. La continuità della formazione non misura la forma fisica; infortuni e squalifiche non sono acquisiti.
 

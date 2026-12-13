@@ -25,6 +25,18 @@ def connect(variable):
         raise StorageUnavailable('Connessione al database non disponibile.') from None
 
 
+def read_forecast():
+    import psycopg
+    try:
+        with connect('FOOTBALL_DATABASE_URL') as conn:
+            row = conn.execute("SELECT revision, metadata->'forecast' FROM football.dataset_state WHERE id=1").fetchone()
+            if not row:
+                raise StorageUnavailable('Archivio non inizializzato.')
+            return dict(revision=row[0], forecast=row[1])
+    except psycopg.Error:
+        raise StorageUnavailable('Previsioni temporaneamente non disponibili.') from None
+
+
 def read_snapshot(variable='FOOTBALL_DATABASE_URL'):
     import psycopg
     try:
@@ -41,7 +53,7 @@ def read_snapshot(variable='FOOTBALL_DATABASE_URL'):
                 sheets = [dict(payload,acquired_at=when.isoformat()) for payload,when in conn.execute(
                     'SELECT payload,acquired_at FROM football.pitch_match_archive ORDER BY fixture_id')]
             meta = state[1]
-            return dict(revision=state[0], players=players, teams=teams, pitch_reports=sheets,
+            return dict(revision=state[0], players=players, teams=teams, pitch_reports=sheets, forecast=meta.get('forecast'),
                         standings=meta.get('standings', {}), upcoming=meta.get('upcoming', []), availability=meta.get('availability', {}),
                         warnings=meta.get('warnings', []), sync=meta.get('sync'),
                         catalog={int(k): v for k,v in meta.get('catalog', {}).items()})
@@ -51,8 +63,9 @@ def read_snapshot(variable='FOOTBALL_DATABASE_URL'):
 
 class SnapshotCache:
     """One consistent DB snapshot per instance, at most one refresh per minute."""
-    def __init__(self, ttl=60):
+    def __init__(self, ttl=60, reader=None):
         self.ttl = ttl
+        self.reader = reader
         self.lock = Lock()
         self.value = None
         self.expires = 0
@@ -66,7 +79,7 @@ class SnapshotCache:
             if now < self.retry_at:
                 raise StorageUnavailable('Database temporaneamente non disponibile. Riprova tra poco.')
             try:
-                value = read_snapshot()
+                value = (self.reader or read_snapshot)()
             except StorageUnavailable:
                 self.retry_at = now + 15
                 raise
@@ -76,6 +89,7 @@ class SnapshotCache:
 
 
 SNAPSHOTS = SnapshotCache()
+FORECASTS = SnapshotCache(reader=read_forecast)
 
 
 def enabled():

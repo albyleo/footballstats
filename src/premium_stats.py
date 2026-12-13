@@ -137,7 +137,7 @@ def report(kind='teams', league='', season='', entity='', compare='', metric='xg
     entity = entity or (entities[0]['id'] if entities else '')
     if (entity and entity not in groups) or (compare and compare not in groups):
         raise ValueError('Entity not in selected competition/season')
-    next_games = upcoming.index(upcoming.load() if snapshot is None else snapshot.get('upcoming', [])) if kind == 'teams' else {}
+    next_games = upcoming.scheduled(snapshot) if kind == 'teams' else {}
     def build(key):
         if not key:
             return None

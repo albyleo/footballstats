@@ -6,6 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 import csv_stats
 import pitch_stats
+import forecasting
 import understat_stats
 import standings
 import upcoming
@@ -53,6 +54,8 @@ def input_revision(root=None, include_status=True):
         paths.append(availability.PATH)
     if include_status:
         paths.extend(pitch_stats.files())
+        if forecasting.REPORT.is_file():
+            paths.append(forecasting.REPORT)
     if include_status and (root / "sync-status.json").exists():
         paths.append(root / "sync-status.json")
     signature = []
@@ -153,7 +156,7 @@ def report(kind="players", metric="shots-on-target", league="", season="", min_m
     players, teams, merge_warnings = understat_stats.merge_sources(players, with_goals_conceded(teams))
     players, teams = pitch_stats.merge(players, teams, pitch_stats.reports(snapshot))
     league_positions = standings.index(standings.load() if snapshot is None else snapshot.get('standings', {})) if kind == 'teams' else {}
-    next_games = upcoming.index(upcoming.load() if snapshot is None else snapshot.get('upcoming', [])) if kind == 'teams' else {}
+    next_games = upcoming.scheduled(snapshot) if kind == 'teams' else {}
     lineups = season_lineups(players, teams, combine_sources=True) if kind == 'teams' else {}
     warnings = warnings + merge_warnings
     warnings = sorted(set(warnings + [issue for row in teams for issue in row.get('player_data_issues', [])]))

@@ -28,9 +28,26 @@ Le schede squadra e il confronto mostrano anche il prossimo avversario in campio
 - I tiri concessi sono ricavati dai tiri dell'avversario solo quando sono presenti le due squadre della stessa partita nella stessa fonte.
 - I tiri in porta subiti corrispondono ai tiri in porta dell'avversario nella stessa partita e fonte. Sono distinti dai tiri totali concessi: descrivono i tentativi nello specchio, non tutti i tentativi. Senza una coppia univoca di squadre o senza il dato avversario il valore resta mancante; zero viene conservato.
 
-La stagione in archivio può essere incompleta. Queste analisi non costituiscono un dataset pre-partita: le medie mobili includono l'incontro corrente. Per addestrare modelli previsionali serviranno variabili calcolate esclusivamente prima del calcio d'inizio e una validazione temporale.
+Le medie mobili nella scheda storica includono l'incontro corrente. Il calcolo prepartita di Forecasting esclude invece la giornata da prevedere.
 
-### Campione del prossimo incontro
+## Premium Forecasting
+
+La pagina `/premium/forecasting` legge le stime precalcolate da `/api/premium/forecasting`. Per preparare un archivio locale con i risultati e i CSV disponibili, eseguire dalla radice del progetto nell'ambiente virtuale attivo
+
+```powershell
+python -m pip install -r requirements-forecast.txt
+python scripts/build_forecast.py
+```
+
+Il job `python scripts/build_forecast.py --publish --refresh-schedule` legge i risultati e la cache dei CSV su Supabase con il ruolo di importazione. Aggiorna il calendario dei dieci giorni successivi con il budget condiviso di football-data.org. In caso di indisponibilità riutilizza il calendario salvato. Con `--publish` da solo usa l'archivio già acquisito. I dati elaborati vengono pubblicati insieme in `football.dataset_state.metadata.forecast` dopo la verifica della revisione. Vercel richiede solo il ruolo di lettura.
+
+Ogni previsione usa la storia disponibile al calcolo, con almeno cinque gare per squadra e trenta nel campionato. Elo parte da 1500 per stagione con K 20 e 60 punti per il fattore campo. Dixon-Coles usa una verosimiglianza penalizzata e un peso temporale con emivita di 90 giorni. LightGBM viene addestrato sui gol di entrambe le squadre con obiettivo Poisson. I contributi TreeSHAP sono mostrati come variazioni moltiplicative sulla stima, e vanno interpretati come associazioni del modello.
+
+Le quote medie 1X2 e Over/Under 2,5 pre-chiusura e di chiusura sono abbinate alle gare concluse per competizione, stagione, data, squadre e risultato. Nel test storico la seconda metà delle date disponibili è suddivisa in quattro blocchi successivi. Ogni addestramento si ferma prima del blocco. Le statistiche mobili sono aggiornate con le sole giornate precedenti alla previsione. Il confronto con il mercato usa lo stesso insieme di gare con entrambe le quote pre-chiusura, normalizzando i reciproci. Il Brier score riguarda esclusivamente l'Over 2,5.
+
+I pattern confrontano produzione e concessioni nelle ultime dieci partite di campionato con la media per squadra di tutta la stagione disponibile. Si evidenziano valori concordi sopra o sotto la media, con almeno cinque gare valide per lato e trenta osservazioni di squadra nel campionato. Questi confronti sono descrittivi e distinti dai contributi del modello.
+
+## Confronto descrittivo nella scheda Premium
 
 Il modulo usa le partite in casa della squadra di casa e quelle in trasferta dell'ospite, nello stesso campionato e stagione. Il periodo seleziona tutta la stagione caricata oppure le ultime 5/10 partite **per quel campo**; i filtri Statistica, Campo e Normalizzazione della scheda non modificano questo confronto. Se una squadra ha meno di cinque gare nel campo richiesto, il suo campione viene ampliato alle gare in casa e in trasferta della stessa stagione, applicando poi il periodo selezionato. Il tipo di campione è indicato per ogni squadra, anche in Excel. Sono gare contro tutti gli avversari di campionato, non solo scontri diretti. La finestra viene scelta prima di escludere le metriche mancanti.
 

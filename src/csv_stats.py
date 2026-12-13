@@ -2,6 +2,7 @@
 import csv
 from datetime import datetime, timezone
 import hashlib
+import math
 from pathlib import Path
 import re
 
@@ -18,7 +19,21 @@ def files(root=RAW):
     return sorted(p for p in root.glob("*.csv") if re.fullmatch(r"(?:I1|E0|SP1|D1|F1|P1)_20\d\d-\d\d\.csv", p.name))
 
 
-def load_rows(paths):
+def market_prices(row):
+    """Keep only complete decimal markets. The closing snapshot is separate."""
+    prices = {}
+    for label, prefix in [('pre', 'Avg'), ('close', 'AvgC')]:
+        for market, suffixes in [('1x2', ('H', 'D', 'A')), ('total', ('>2.5', '<2.5'))]:
+            try:
+                values = [float(row[prefix + suffix]) for suffix in suffixes]
+            except (TypeError, ValueError, KeyError):
+                continue
+            if all(math.isfinite(value) and value > 1 for value in values):
+                prices.setdefault(label, {})[market] = values
+    return prices
+
+
+def load_rows(paths, *, odds=None):
     rows, seen, warnings = [], set(), []
     for path in paths:
         code, years = path.stem.split("_")
@@ -52,6 +67,9 @@ def load_rows(paths):
                 if fixture in seen:
                     continue
                 seen.add(fixture)
+                if odds is not None:
+                    key = (league, f'{start_year}/{start_year+1}', date.isoformat(), home, away, *ft)
+                    odds[key] = market_prices(row)
                 ht = [goal_count(row.get("HTHG")), goal_count(row.get("HTAG"))]
                 conflict = any(h is not None and h > f for h, f in zip(ht, ft))
                 audit = {"fixture": fixture, "date": date.isoformat(), "match": f"{home} vs {away}",

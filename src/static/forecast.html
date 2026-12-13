@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#10140f">
+  <title>Premium Forecasting — MyCombo srl</title>
+  <link rel="icon" href="/static/owl-logo.svg">
+  <link rel="stylesheet" href="/static/explorer.css">
+  <link rel="stylesheet" href="/static/brand.css">
+  <link rel="stylesheet" href="/static/table-zoom.css">
+  <link rel="stylesheet" href="/static/forecast.css">
+  <script defer src="/static/excel.js"></script>
+  <script defer src="/static/table-zoom.js"></script>
+  <script defer src="/static/forecast.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Salta al contenuto</a>
+  <header class="app-header">
+    <a class="brand" href="/"><img class="owl-logo" src="/static/owl-logo.svg" alt="" width="44" height="44"><span class="brand-name">MyCombo srl</span></a>
+    <nav aria-label="Navigazione principale">
+      <a href="/providers">Esplora dati</a><a id="analytics" href="/premium">Premium</a>
+      <a href="/premium/forecasting" aria-current="page">Forecasting</a><a href="/documentation">Metodologia</a>
+    </nav>
+  </header>
+  <main class="app-shell" id="main">
+    <div class="forecast-heading">
+      <div><p class="eyebrow">MYCOMBO / PREMIUM</p><h1>Forecasting<span>.</span></h1></div>
+      <div class="pickers" id="pickers" hidden>
+        <label>Campionato<select id="league"></select></label>
+        <label>Stagione<select id="season"></select></label>
+        <label>Squadra<select id="team"></select></label>
+      </div>
+    </div>
+    <p id="status" role="status">Caricamento delle previsioni…</p>
+    <a id="reset" class="button" href="/premium/forecasting" hidden>Ripristina selezione</a>
+    <div id="report" hidden>
+      <p class="attention" id="warning" hidden></p>
+      <div class="match-tools">
+        <nav class="tabs" aria-label="Sezioni">
+          <a href="#forecast">Prossima partita</a><a href="#patterns">Pattern</a><a href="#test">Test storico</a><a href="#prices">Quote</a>
+        </nav>
+        <div class="switch" id="model" role="group" aria-label="Modello di previsione">
+          <button type="button" data-model="dc" aria-pressed="true">Dixon-Coles</button>
+          <button type="button" data-model="ml" aria-pressed="false">LightGBM</button>
+        </div>
+      </div>
+      <section id="forecast" aria-label="Prossima partita">
+        <div id="empty" class="block" hidden></div>
+        <div id="estimates">
+          <div class="board">
+            <section class="pitch">
+              <div class="field" aria-hidden="true"><i></i><i></i></div>
+              <p class="game-time" id="game-time"></p>
+              <div class="sides">
+                <a class="side" id="home"></a>
+                <div class="goals"><p>Gol stimati</p><strong id="rates"></strong></div>
+                <a class="side away" id="away"></a>
+              </div>
+              <p class="pitch-note" id="game-note"></p>
+            </section>
+            <section class="block result">
+              <h2>Esito partita <small id="chosen"></small></h2>
+              <div id="outcomes"></div>
+              <div id="totals"></div>
+            </section>
+          </div>
+          <div class="paired">
+            <section class="block ranges">
+              <h2>Multigol</h2>
+              <p class="help">Scegli l’intervallo di gol per ciascuna squadra.</p>
+              <div id="range-controls"></div>
+              <div id="joint"></div>
+            </section>
+            <section class="block map">
+              <h2>Risultati esatti <small>Multigol evidenziato</small></h2>
+              <div class="heat-wrap">
+                <p id="vertical"></p>
+                <div><p id="horizontal"></p><div id="heat" role="group"></div></div>
+              </div>
+              <p id="point" aria-live="polite"></p>
+            </section>
+          </div>
+          <section class="block" id="patterns">
+            <h2>Pattern della partita</h2>
+            <p class="help">Medie delle ultime dieci gare di campionato. A sinistra quanto produce la prima squadra, a destra quanto concede la seconda. Il confronto con la media stagionale del campionato appare con almeno cinque gare per lato e 30 osservazioni di squadra.</p>
+            <div class="duels" id="duels"></div>
+            <h3>Quali fattori pesano su LightGBM</h3>
+            <p class="help">I contributi più forti aumentano o riducono la stima dei gol, rispetto alla base del modello.</p>
+            <div class="duels" id="factors"></div>
+          </section>
+        </div>
+      </section>
+      <section class="block" id="test">
+        <h2>Test storico <small>Over 2,5 gol</small></h2>
+        <div id="scores"></div>
+        <details>
+          <summary>Metodo, campione e limiti</summary>
+          <p id="training"></p>
+          <p>Il rating Elo parte da 1.500 per squadra e stagione. Un risultato inatteso pesa di più. Il fattore campo vale 60 punti e il coefficiente di aggiornamento è 20.</p>
+          <p>Dixon-Coles stima attacco e difesa nel campionato con una correzione per i punteggi bassi. Il peso di una partita si dimezza ogni 90 giorni.</p>
+          <p>LightGBM stima i gol per squadra con regressione di Poisson. Le probabilità combinano i due conteggi come indipendenti. I fattori mostrano i contributi TreeSHAP sulla scala logaritmica dei gol attesi. Il modello usa anche i dati mancanti quando una metrica ha copertura parziale.</p>
+          <p>Per il test si riaddestrano i modelli su quattro finestre temporali crescenti. Le statistiche di ciascuna gara usano lo storico dei giorni precedenti. Le quote medie pre-chiusura servono solo per il confronto, dopo la rimozione proporzionale del margine. Il test usa lo storico disponibile oggi, che può includere rettifiche successive.</p>
+        </details>
+      </section>
+      <section class="block" id="prices">
+        <div class="archive-head">
+          <h2>Quote storiche</h2>
+          <div class="archive-filters">
+            <select id="scope" aria-label="Squadre nello storico"><option value="club">Squadra selezionata</option><option value="league">Tutto il campionato</option></select>
+            <select id="snapshot" aria-label="Momento delle quote"><option value="pre">Pre-chiusura</option><option value="close">Chiusura</option></select>
+            <button type="button" class="button" id="export">Esporta Excel ↓</button>
+          </div>
+        </div>
+        <p id="odds-info" class="help"></p>
+        <div class="table-wrap" id="odds-viewport" data-table-zoom="Quote storiche" tabindex="0" aria-label="Archivio dei risultati e delle quote"><table id="odds"></table></div>
+        <div class="pages"><button class="button" id="prev" type="button">← Indietro</button><span id="page"></span><button class="button" id="next" type="button">Avanti →</button></div>
+      </section>
+    </div>
+  </main>
+  <footer class="app-footer"><span>MyCombo srl / PREMIUM FORECASTING</span><a href="/premium">Analisi Premium ↗</a></footer>
+</body>
+</html>

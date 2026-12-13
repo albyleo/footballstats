@@ -58,12 +58,33 @@ def load():
     return fixtures
 
 
+def reconcile(fixtures, calendar):
+    """Prefer the refreshed schedule inside its covered window, including postponements."""
+    if not calendar:
+        return fixtures
+    fresh = calendar['fixtures']
+    leagues = {(g['league'],g['season']) for g in fresh}
+    pairs = {(g['league'],g['season'],g['home'],g['away']) for g in fresh}
+    def replaced(g):
+        return ((g['league'],g['season']) in leagues and calendar['from']<=g['date']<calendar['until']
+                or (g['league'],g['season'],g['home'],g['away']) in pairs)
+    return fresh + [g for g in fixtures if not replaced(g)]
+
+
+def scheduled(snapshot=None):
+    import forecasting
+    data = forecasting.local() if snapshot is None else snapshot.get('forecast')
+    fixtures = load() if snapshot is None else snapshot.get('upcoming',[])
+    return index(reconcile(fixtures,(data or {}).get('calendar')))
+
+
 def index(fixtures, today=None):
     # Source timezone is not guaranteed: publish dates only, including today.
-    today = today or datetime.now(timezone.utc).date().isoformat()
+    now = datetime.now(timezone.utc) if today is None else None
+    today = today or now.date().isoformat()
     result = {}
-    for fixture in sorted(fixtures, key=lambda f: (f['date'], f['id'])):
-        if fixture['date'] < today:
+    for fixture in sorted(fixtures, key=lambda f: (f['date'], f.get('kickoff') or '', str(f['id']))):
+        if fixture['date'] < today or (now and fixture.get('kickoff') and datetime.fromisoformat(fixture['kickoff']) <= now):
             continue
         for side, other in (('home', 'away'), ('away', 'home')):
             key = (fixture['league'], fixture['season'], fixture[side])

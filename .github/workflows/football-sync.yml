@@ -69,3 +69,14 @@ jobs:
       - name: Check published team and player coverage
         if: ${{ !cancelled() }}
         run: uv run --frozen python scripts/check_coverage.py
+      - name: Train and publish Premium Forecasting
+        if: ${{ !cancelled() }}
+        env:
+          CACHED_ONLY: ${{ inputs.cached_only }}
+        run: |
+          uv pip install --python .venv/bin/python -r requirements-forecast.txt
+          if [ "$CACHED_ONLY" = "true" ]; then
+            .venv/bin/python scripts/build_forecast.py --publish
+          else
+            .venv/bin/python scripts/build_forecast.py --publish --refresh-schedule
+          fi

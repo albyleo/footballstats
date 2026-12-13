@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import provider_stats
 import cloud_store
 import premium_stats
+import forecasting
 from public_report import public_report
 from excel_export import export_excel
 from report_cache import ReportCache
@@ -33,6 +34,27 @@ PREMIUM_CACHE = ReportCache(max_entries=16)
 
 async def premium_page(request):
     return FileResponse(STATIC / 'premium.html', headers={'Cache-Control': 'no-cache'})
+
+
+async def forecast_page(request):
+    return FileResponse(STATIC / 'forecast.html', headers={'Cache-Control':'no-cache'})
+
+
+async def forecast_report(request):
+    headers = {'Cache-Control':'no-store'}
+    if os.environ.get('FOOTBALL_PREMIUM_MODE', 'open') != 'open':
+        return JSONResponse({'error':'Analisi Premium non disponibili.'},status_code=403,headers=headers)
+    try:
+        params = request.query_params
+        if len(request.url.query)>2048 or any(len(v)>128 for v in params.values()):
+            raise ValueError('Invalid filters')
+        result = await run_in_threadpool(forecasting.report, params.get('league',''),
+                                         params.get('season',''),params.get('team',''))
+        return JSONResponse(result,headers=headers)
+    except ValueError:
+        return JSONResponse({'error':'Campionato, stagione o squadra non disponibili.'},status_code=400,headers=headers)
+    except cloud_store.StorageUnavailable:
+        return JSONResponse({'error':'Previsioni temporaneamente non disponibili.'},status_code=503,headers=headers)
 
 
 async def premium_report(request):
@@ -110,6 +132,8 @@ async def provider_report(request):
 
 
 app = Starlette(routes=[
+    Route('/premium/forecasting', forecast_page),
+    Route('/api/premium/forecasting', forecast_report),
     Route('/premium', premium_page),
     Route('/api/premium/report', premium_report),
     Route("/", home_page),
