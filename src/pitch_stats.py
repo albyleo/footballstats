@@ -98,10 +98,47 @@ def profiles(players, sheets, played):
     return result
 
 
+def recent_teams(teams, sheets):
+    """Use a checked sheet until the results archive supplies this home/away pair."""
+    clubs = {(r['league'],r['season'],r['team']) for r in teams}
+    pairs = {(r['league'],r['season'],r['team'],r.get('opponent'))
+             for r in teams if r.get('venue')=='home'}
+    busy = {(r['league'],r['season'],r['date'],r['team']) for r in teams}
+    for sheet in sheets:
+        early = sheet.get('early')
+        if not early:
+            continue
+        league, season, day = sheet['league'],sheet['season'],sheet['date']
+        home, away = sheet['home'],sheet['away']
+        if home == away or any((league,season,name) not in clubs for name in (home,away)):
+            continue
+        pair = (league,season,home,away)
+        if pair in pairs or any((league,season,day,name) in busy for name in (home,away)):
+            continue
+        sides = {t['venue']:t for t in sheet['teams']}
+        if set(sides) != {'home','away'} or any(
+                len({p['player_id'] for p in sheet['players'] if p['starter'] and p['team_id']==t['id']}) != 11
+                for t in sides.values()):
+            continue
+        pairs.add(pair)
+        busy.update((league,season,day,name) for name in (home,away))
+        for i,side in enumerate(('home','away')):
+            other = 'away' if side=='home' else 'home'
+            team,opp = sides[side],sides[other]
+            goals,against = team['stats']['goals'],opp['stats']['goals']
+            stats = {'goals':goals,'goals-conceded':against,
+                     'first-half-goals':early['ht'][i],'first-half-goals-conceded':early['ht'][1-i]}
+            yield dict(provider='pitchapi',fixture=sheet['fixture'],league=league,season=season,
+                       league_id='csv:'+early['code'],name=sheet[side],team=sheet[side],id=team['id'],
+                       date=day,opponent=sheet[other],venue=side,stats=stats,starters=[],
+                       fetched_at=sheet['acquired_at'],outcome='V' if goals>against else 'P' if goals==against else 'S')
+
+
 def merge(players, teams, sheets):
     if not sheets:
         return players, teams
     players, teams = list(players), list(teams)
+    teams.extend(recent_teams(teams, sheets))
     games = {(r['league'],r['season'],r['date'],r['team'],r.get('opponent'),r.get('venue')):i
              for i,r in enumerate(teams)}
     played = defaultdict(dict)

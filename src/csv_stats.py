@@ -19,6 +19,10 @@ def files(root=RAW):
     return sorted(p for p in root.glob("*.csv") if re.fullmatch(r"(?:I1|E0|SP1|D1|F1|P1)_20\d\d-\d\d\.csv", p.name))
 
 
+def fixture_id(code, day, home, away):
+    return "csv:" + hashlib.sha256(f"{code}|{day}|{home}|{away}".encode()).hexdigest()[:20]
+
+
 def market_prices(row):
     """Keep only complete decimal markets. The closing snapshot is separate."""
     prices = {}
@@ -63,7 +67,7 @@ def load_rows(paths, *, odds=None):
                 # date. The two match feeds agree on kickoff, teams and FT.
                 if (code,date.isoformat(),home,away,ft) == ('SP1','2026-10-10','Vallecano','Ath Bilbao',[0,5]):
                     date = date.replace(month=12,day=9)
-                fixture = "csv:" + hashlib.sha256(f"{code}|{date}|{home}|{away}".encode()).hexdigest()[:20]
+                fixture = fixture_id(code, date, home, away)
                 if fixture in seen:
                     continue
                 seen.add(fixture)

@@ -1,4 +1,5 @@
 import copy
+from datetime import datetime, timezone
 from pathlib import Path
 import sys
 import unittest
@@ -31,6 +32,63 @@ def fixture(day):
 
 
 class PitchTests(unittest.TestCase):
+    def test_confirmed_early_fixture_is_replaced_by_csv_without_duplication(self):
+        rows,sheet = fixture('2026-12-19')
+        sheet.update(early=dict(code='SP1',ht=[1,0]),acquired_at='2026-12-19T18:00:00Z')
+        sheet['teams'][0]['stats']['shots-on-target'] = 7
+        self.assertEqual(pitch_stats.merge([],[],[sheet]),([],[]))
+        earlier,_ = fixture('2026-10-10')
+        earlier[0]['venue'],earlier[1]['venue'] = 'away','home'
+        snap = dict(players=[],teams=earlier,warnings=[],catalog={},sync=None,pitch_reports=[sheet])
+        ps,ts,_ = premium_stats.observations(snap)
+        self.assertEqual((len(ps),len(ts)),(22,4))
+        self.assertEqual(ts[-1]['stats']['shots-on-target-conceded'],7)
+        self.assertEqual(ts[-1]['stats']['first-half-goals-conceded'],1)
+        self.assertEqual(next(coverage(snap))['covered'],1)
+        self.assertEqual(len(provider_stats.report('teams','goals',snapshot=snap)['rows']),2)
+        snap['teams'] = rows
+        ps,ts,_ = premium_stats.observations(snap)
+        self.assertEqual((len(ps),len(ts)),(22,2))
+        self.assertEqual(ts[0]['provider'],'football-data.co.uk')
+        self.assertEqual(ts[0]['stats']['corners'],0)
+        self.assertEqual(ts[0]['stats']['shots-on-target'],7)
+        rows[0]['stats']['goals'] = 4
+        ps,ts,_ = premium_stats.observations(snap)
+        self.assertEqual((len(ps),len(ts)),(0,2))
+        self.assertEqual(ts[0]['stats']['goals'],4)
+
+    def test_incomplete_early_sheet_never_creates_a_result(self):
+        rows,sheet = fixture('2026-12-19')
+        sheet.update(early=dict(code='SP1',ht=[None,None]),acquired_at=sheet['date'])
+        sheet['players'].pop()
+        rows = [dict(r,date='2026-10-10',opponent='Other') for r in rows]
+        self.assertEqual(pitch_stats.merge([],rows,[sheet]),([],rows))
+
+    def test_recent_results_need_correct_date_teams_and_finished_status(self):
+        teams,_ = fixture('2026-10-10')
+        now = datetime(2026,12,19,17,tzinfo=timezone.utc)
+        row = dict(id=45,competition={'code':'PD'},season={'startDate':'2026-08-03'},
+                   utcDate='2026-12-19T12:30:00Z',status='FINISHED',
+                   homeTeam={'shortName':'Real Madrid'},awayTeam={'shortName':'Real Betis'},
+                   score=dict(fullTime=dict(home=2,away=0),halfTime=dict(home=3,away=0)))
+        data = dict(resultSet={'count':1},matches=[row])
+        item, = sync_pitchapi.recent_results(data,teams,now,2026)
+        self.assertEqual(item['early']['ht'],[None,None])
+        self.assertTrue(item['early']['score_verified'])
+        for status in ('POSTPONED','IN_PLAY','SUSPENDED'):
+            row['status']=status
+            self.assertEqual(sync_pitchapi.recent_results(data,teams,now,2026),[])
+        row['status']='TIMED'
+        item, = sync_pitchapi.recent_results(data,teams,now,2026)
+        self.assertFalse(item['early']['score_verified'])
+        m=dict(id='m_1',date='2026-12-19',time_utc=row['utcDate'],status='finished',
+               home_team=dict(id='h'),away_team=dict(id='a'),score_home=2,score_away=0)
+        listing=dict(date=m['date'],matches=[dict(m,league={'id':'L'})])
+        self.assertTrue(sync_pitchapi.confirmed_today(listing,m,'L'))
+        for change in (dict(status='ongoing'),dict(score_home=1),dict(home_team={'id':'a'})):
+            listing['matches']=[dict(m,league={'id':'L'},**change)]
+            self.assertFalse(sync_pitchapi.confirmed_today(listing,m,'L'))
+
     def test_two_sources_one_profile_and_one_fixture(self):
         old,first = fixture('2026-10-10')
         new,second = fixture('2026-11-10')
