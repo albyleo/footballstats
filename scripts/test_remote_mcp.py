@@ -35,7 +35,8 @@ ARGS = {
     'get_next_matches':{},'compare_teams':{'team':'Roma','opponent':'Lazio'},
     'get_recent_form':{'team':'Roma'},'get_home_away_stats':{'team':'Roma'},
     'get_expected_goals':{'team':'Roma'},'get_elo_rating':{},'get_match_forecast':{'team':'Roma'},
-    'detect_patterns':{},'get_player_availability':{'team':'Roma'},'get_historical_odds':{}
+    'detect_patterns':{},'get_player_availability':{'team':'Roma'},'get_historical_odds':{},
+    'rank_shots_on_target_matchups':{}
 }
 
 
@@ -240,10 +241,60 @@ class MCPTests(unittest.TestCase):
                     self.assertIn('structuredContent',result)
             cache.reset_mock()
             for tool,args in [('query',{}),('get_next_matches',{'league':'A','limit':21}),
+                              ('rank_shots_on_target_matchups',{'days_ahead':32}),
+                              ('rank_shots_on_target_matchups',{'min_matches':0}),
                               ('get_data_coverage',{'sql':'example'}),('get_recent_form',{'league':'L','team':'X','last_n':1})]:
                 result = self.call(tool,args).json()
                 self.assertTrue('error' in result or result['result']['isError'])
             cache.assert_not_called()
+
+    def test_rank_shots_by_venue_in_both_directions(self):
+        from datetime import datetime,timezone
+        data = sample()
+        data['teams'] = []
+        data['players'] = []
+        now = datetime(2026,10,20,12,tzinfo=timezone.utc)
+        game = dict(data['upcoming'][0],date='2026-10-21')
+        data['upcoming'] = [game,game,dict(game,league='B'),dict(game,date='2026-10-20'),
+                            dict(game,date='2026-10-27'),dict(game,kickoff='2026-10-20T08:00:00+00:00',date='2026-10-20')]
+        for i in range(6):
+            for team,venue,made,allowed in [('Roma','home',2,5),('Lazio','away',7,0),
+                                            ('Roma','away',80,80),('Lazio','home',80,80)]:
+                row = dict(sample()['teams'][0],date='2026-10-0'+str(i+1),fixture=f'{team}-{i}-{venue}',
+                           id=1 if team=='Roma' else 2,team=team,opponent='Altro',venue=venue,
+                           stats={'shots-on-target':made})
+                other = dict(row,id=3,team='Altro',opponent=team,venue='away' if venue=='home' else 'home',
+                             stats={'shots-on-target':allowed})
+                data['teams'].extend([row,other])
+        archive = mcp_analytics.Archive(data)
+        result = archive.query('rank_shots_on_target_matchups',{'last_n':5},now)
+        self.assertEqual(result['available'],1)
+        match, = result['matches']
+        self.assertEqual(match['indices'],{'home':1,'away':6})
+        self.assertEqual(match['leading_sides'],['away'])
+        self.assertEqual(match['away']['allowed']['covered'],5)
+        coverage = {item['league']:item for item in result['coverage']}
+        self.assertEqual(coverage['B']['insufficient_data'],1)
+        self.assertEqual(coverage['Serie A']['unknown_time_today'],1)
+        self.assertEqual(coverage['Serie A']['scheduled'],2)
+        self.assertEqual(archive.shot_matchups(now,league='B')['available'],0)
+        self.assertEqual(archive.shot_matchups(now,date_from='2026-10-27',days_ahead=1)['available'],1)
+        for invalid in ({'date_from':'2026-02-31'},{'date_from':'2026-10-19'},{'last_n':5,'min_matches':6}):
+            with self.assertRaises(mcp_analytics.SelectionError):
+                archive.shot_matchups(now,**invalid)
+        # A missing observation excludes that direction only. Zero is observed.
+        next(row for row in data['teams'] if row['fixture']=='Lazio-5-away' and
+             row['team']=='Lazio')['stats']['shots-on-target'] = None
+        updated = mcp_analytics.Archive(data).shot_matchups(now,last_n=5)
+        self.assertEqual(updated['matches'][0]['indices'],{'home':1,'away':None})
+        self.assertEqual(updated['matches'][0]['leading_sides'],['home'])
+
+    def test_expired_oauth_diagnostics(self):
+        conn = MagicMock()
+        conn.execute.return_value.fetchone.return_value = ('expired',0,0,None)
+        with patch('builtins.print') as output:
+            setup_mcp.connection_status(conn,ORIGIN+'/mcp')
+        self.assertIn('Connetti',str(output.call_args_list))
 
     def test_sample_and_cache_invalidation(self):
         from datetime import datetime,timezone

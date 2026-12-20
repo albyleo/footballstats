@@ -32,6 +32,16 @@ Questo flusso usa il modello email standard di Supabase e il Site URL della home
 
 Non inoltrare i link di recupero. Se il link è già stato usato, è scaduto o hai ricaricato la pagina, richiedine uno nuovo. Il reset riguarda solo la password dell’account MyCombo. Le credenziali del database e del client OAuth restano invariate.
 
+### Verificare che una risposta provenga da MyCombo
+
+Il permesso amministrativo e il consenso OAuth sono due passaggi distinti. Se la richiesta è scaduta, torna al plugin in ChatGPT, seleziona **Connetti**, accedi e premi **Autorizza la lettura**. Dopo l'aggiunta di strumenti, aggiorna i metadati con **Refresh** e apri una nuova chat. Seleziona il plugin con `@` nel messaggio che richiede i dati.
+
+> Usa solo MyCombo. Chiama get_data_coverage per la Serie A. Riporta fonte, strumento, revisione e data dell'ultima partita. Se non hai accesso, fermati e spiegami il problema senza cercare online.
+
+Le risposte degli strumenti includono `source`, `tool`, `revision` e `as_of` in UTC. La revisione identifica l'archivio, mentre `as_of` indica quando è stata eseguita l'analisi. Controlla la data dell'ultima partita anche per le classifiche. Nei log di Vercel la stringa `MyCombo MCP tool=` distingue una richiesta completata dai soli messaggi di connessione. Il comando locale `scripts/setup_mcp.py status` mostra stato OAuth, consensi, sessioni e ultima richiesta ammessa, che può includere il solo protocollo.
+
+Per una classifica su tutti i campionati, chiama `rank_shots_on_target_matchups` lasciando vuoto `league`. La finestra temporale predefinita comprende oggi e i successivi sei giorni UTC. Le gare odierne senza orario certo sono escluse. Ogni direzione combina la media dei tiri in porta fatti in quella sede e la media subita dall'avversaria nella sede opposta. Servono almeno cinque osservazioni per entrambe le medie, salvo diversa scelta di `min_matches`. Ogni partita compare una sola volta, ordinata per il più alto dei due indici validi. I campioni restano separati per campionato, stagione e sede. L'indice descrive i dati osservati e non fornisce probabilità.
+
 ### Copia locale facoltativa su Windows
 
 Il Client Secret serve al client OAuth di ChatGPT. Tienilo fuori dalle variabili di Vercel e dai file di configurazione del backend. Per conservare una copia locale, salva solo il Client ID in `.secrets/chatgpt-client-id.txt`. La cartella è esclusa da Git e Vercel. Da PowerShell, nella radice del progetto, esegui il primo comando e inserisci il segreto soltanto al prompt mascherato. Il secondo comando verifica la leggibilità della copia.
@@ -130,6 +140,7 @@ I risultati sono condivisi solo perché questi strumenti restituiscono le stesse
 | `compare_teams` | Statistiche contro tutti gli avversari dello stesso campionato |
 | `get_recent_form` | Risultati e punti delle ultime 5 o 10 gare, in ordine cronologico |
 | `get_home_away_stats` | Campioni separati in casa e trasferta |
+| `rank_shots_on_target_matchups` | Prossime gare ordinate per tiri in porta fatti e concessi, con campioni ed esclusioni per campionato |
 | `get_expected_goals` | xG, xGA e xGD osservati dove disponibili |
 | `get_elo_rating` | Rating per squadra o campionato all’ultimo calcolo |
 | `get_match_forecast` | Stime Dixon-Coles e LightGBM per il prossimo incontro. Matrice 0–5 e 6+ gol, casa sulle righe |

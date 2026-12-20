@@ -1,6 +1,6 @@
 """Bounded football queries over the same read-only observations as the dashboard."""
 from collections import Counter, defaultdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from functools import cached_property
 from threading import Lock
 
@@ -108,9 +108,84 @@ class Archive:
             results.append(item)
         return dict(leagues=results[:24],truncated=len(results)>24,quality_warnings=self.warnings)
 
+    def shot_matchups(self, now, league='', season='', last_n=0, min_matches=5,
+                      days_ahead=7, limit=10, date_from=''):
+        try:
+            start = date.fromisoformat(date_from) if date_from else now.date()
+            stop = start + timedelta(days=days_ahead)
+        except (ValueError,OverflowError):
+            raise SelectionError('Data iniziale non valida. Usa AAAA-MM-GG.') from None
+        if start < now.date():
+            raise SelectionError('Per le partite future usa oggi o una data successiva in UTC.')
+        if last_n and last_n < min_matches:
+            raise SelectionError('Il minimo di partite supera la finestra selezionata.')
+        keys = set(self.teams) | {(g['league'],g['season']) for g in self.calendar}
+        if league:
+            league = resolve(league,(lg for lg,_ in keys))
+        groups = sorted((lg,s) for lg,s in keys if (not league or lg==league) and (not season or s==season))
+        if not groups:
+            raise SelectionError('Stagione non disponibile.')
+
+        # Index completed league matches by venue once, never mix seasons or use future results.
+        index = defaultdict(list)
+        coverage = {}
+        for key in groups:
+            rows = self.teams.get(key,[])
+            coverage[key] = dict(league=key[0],season=key[1],scheduled=0,eligible=0,
+                                 insufficient_data=0,unknown_time_today=0,
+                                 latest_result=rows[-1]['date'] if rows else None)
+            for row in rows:
+                index[key,row['team'],row.get('venue')].append(row)
+
+        def summarize(key,game,side):
+            rows = [r for r in index[key,game[side],side] if r['date'] < game['date']]
+            if last_n:
+                rows = rows[-last_n:]
+            shots = metrics(rows,('shots-on-target','shots-on-target-conceded'))
+            return dict(team=game[side],matches=len(rows),latest=rows[-1]['date'] if rows else None,
+                        made=shots['shots-on-target'],allowed=shots['shots-on-target-conceded'])
+
+        def score(attack,defense):
+            made,allowed = attack['made'],defense['allowed']
+            if min(made['covered'],allowed['covered']) < min_matches:
+                return None
+            return round((made['total']/made['covered'] + allowed['total']/allowed['covered'])/2,4)
+
+        results = []
+        for game in self.calendar:
+            key = game['league'],game['season']
+            if key not in coverage or not start.isoformat() <= game['date'] < stop.isoformat():
+                continue
+            if not forecasting.pending(game,now):
+                continue
+            info = coverage[key]
+            info['scheduled'] += 1
+            if not game.get('kickoff') and game['date']==now.date().isoformat():
+                info['unknown_time_today'] += 1
+                continue
+            home,away = summarize(key,game,'home'),summarize(key,game,'away')
+            scores = {'home':score(home,away),'away':score(away,home)}
+            valid = [v for v in scores.values() if v is not None]
+            if not valid:
+                info['insufficient_data'] += 1
+                continue
+            info['eligible'] += 1
+            results.append(dict(fixture=game,home=home,away=away,indices=scores,
+                                leading_sides=[side for side,v in scores.items() if v==max(valid)],
+                                index=max(valid)))
+        # Calendar is already chronological, so ties favour earlier fixtures.
+        results.sort(key=lambda item:-item['index'])
+        return dict(from_utc=start.isoformat(),until_exclusive_utc=stop.isoformat(),
+                    last_n=last_n,min_matches=min_matches,available=len(results),
+                    method='Media tra tiri in porta fatti nella sede e subiti dall’avversaria nella sede opposta. '
+                           'Ordine per il maggiore dei due indici. Confronto descrittivo, non una previsione.',
+                    coverage=list(coverage.values()),matches=results[:limit])
+
     def query(self, name, args, now):
         if name=='get_data_coverage':
             return self.coverage(**args)
+        if name=='rank_shots_on_target_matchups':
+            return self.shot_matchups(now,**args)
         league = resolve(args['league'],(lg for lg,_ in self.teams))
         seasons = {s for lg,s in self.teams if lg==league}
         season = resolve(args.get('season') or max(seasons),seasons)
@@ -242,4 +317,5 @@ def read(name, args, snapshot):
         archive = _current
     now = datetime.now(timezone.utc)
     result = archive.query(name,args,now)
-    return public_report(dict(revision=archive.revision,as_of=now.isoformat(),**result))
+    return public_report(dict(source='MyCombo',tool=name,revision=archive.revision,
+                              as_of=now.isoformat(),**result))

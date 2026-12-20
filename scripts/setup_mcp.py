@@ -86,6 +86,34 @@ def grant_chatgpt(conn, client_id, user_id=None):
     print('ChatGPT autorizzato in sola lettura. Esegui ora il collegamento in ChatGPT.')
 
 
+def connection_status(conn,resource):
+    """Distinguish a local grant, OAuth approval and actual MCP traffic."""
+    row = conn.execute('''WITH allowed AS (
+        SELECT g.client_id,g.user_id FROM mcp_api.grants g
+        JOIN mcp_api.chatgpt_clients(%s) c ON c.client_id=g.client_id
+        WHERE g.resource=%s
+    )
+    SELECT (SELECT status::text FROM auth.oauth_authorizations
+            WHERE client_id IN (SELECT client_id FROM allowed) AND resource=%s
+            ORDER BY created_at DESC LIMIT 1),
+           (SELECT count(*) FROM auth.oauth_consents c JOIN allowed a USING(client_id,user_id)
+            WHERE c.revoked_at IS NULL),
+           (SELECT count(*) FROM auth.sessions s JOIN allowed a
+              ON a.client_id=s.oauth_client_id AND a.user_id=s.user_id
+            WHERE s.not_after IS NULL OR s.not_after>now()),
+           (SELECT max(minute_start) FROM mcp_api.usage
+            WHERE user_id IN (SELECT user_id FROM allowed))''',[resource]*3).fetchone()
+    request,consents,sessions,last = row
+    print('Ultima richiesta OAuth: %s | Consensi ChatGPT: %s | Sessioni registrate: %s' %
+          (request or 'assente',consents,sessions))
+    print('Ultima richiesta MCP accettata per gli utenti abilitati (tutti i client):',
+          last.isoformat() if last else 'nessuna')
+    if not consents or not sessions:
+        print('Apri MyCombo in ChatGPT, avvia Connetti e completa Autorizza la lettura nella nuova pagina.')
+    elif not last:
+        print('Prova @MyCombo in una nuova chat. Se non funziona, verifica il token hook e i log di /mcp.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action',choices=['provision','grant','chatgpt','revoke','status'])
@@ -108,6 +136,8 @@ def main():
                 (SELECT count(*) FROM mcp_api.chatgpt_clients(%s))''',[resource,resource]).fetchone()
             print('Utenti confermati: %s | Client OAuth: %s | Permessi MCP: %s | Client ChatGPT abilitati: %s' % row)
             print('Publishable key locale:', 'presente' if os.getenv('MCP_PUBLISHABLE_KEY','').startswith('sb_publishable_') else 'assente')
+            if row[3]:
+                connection_status(conn,resource)
             return
         if args.action=='chatgpt':
             return grant_chatgpt(conn,args.client_id,args.user_id)

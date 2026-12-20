@@ -54,7 +54,7 @@
       el('approval').hidden = false;
       el('deny').focus();
     } catch {
-      if (token) fail('Richiesta scaduta o client non autorizzato. Riprova dall’assistente.');
+      if (token) fail('La richiesta è scaduta o non è valida. Chiudi questa pagina e seleziona di nuovo Connetti nel tuo assistente. Usa il nuovo link e completa Autorizza la lettura.');
       else el('status').textContent = 'Accesso non riuscito. Verifica le credenziali del tuo account MyCombo.';
     } finally {
       el('password').value = '';
@@ -68,7 +68,7 @@
       const result = await auth(path+'/consent',{action});
       finish(result.redirect_url);
     } catch {
-      fail('Non è stato possibile concludere la richiesta. Riprova dall’assistente.');
+      fail('Collegamento non completato. Chiudi questa pagina e seleziona di nuovo Connetti nel tuo assistente.');
     }
   }
   el('allow').onclick = () => consent('approve');
@@ -85,7 +85,7 @@
       return fail('Collegamento non ancora attivo. Registra e autorizza il client prima di accedere.');
     }
     el('login').hidden = false;
-    el('status').textContent = 'Accedi con il tuo account MyCombo per esaminare la richiesta.';
+    el('status').textContent = 'Accedi con il tuo account MyCombo, poi scegli se autorizzare la lettura. Se hai appena reimpostato la password, avvia una nuova connessione dal tuo assistente.';
   }
   start().catch(() => fail('Accesso non disponibile. Riprova più tardi.'));
 })();
