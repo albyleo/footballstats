@@ -17,6 +17,7 @@ import provider_stats
 import cloud_store
 import premium_stats
 import forecasting
+import mcp_endpoint
 from public_report import public_report
 from excel_export import export_excel
 from report_cache import ReportCache
@@ -132,6 +133,7 @@ async def provider_report(request):
 
 
 app = Starlette(routes=[
+    *mcp_endpoint.routes,
     Route('/premium/forecasting', forecast_page),
     Route('/api/premium/forecasting', forecast_report),
     Route('/premium', premium_page),
@@ -147,13 +149,18 @@ app = Starlette(routes=[
 
 def load_local_storage_config(path=None):
     """Use the local reader settings without loading importer or admin secrets."""
-    path = Path(path) if path is not None else Path(__file__).resolve().parents[1] / '.env.supabase'
+    if path is None:
+        for filename in ('.env.supabase','.env.mcp'):
+            load_local_storage_config(Path(__file__).resolve().parents[1] / filename)
+        return
+    path = Path(path)
     if not path.is_file():
         return
     for line in path.read_text(encoding='utf-8-sig').splitlines():
         key, separator, value = line.partition('=')
         key = key.strip()
-        if separator and key in ('FOOTBALL_STORAGE', 'FOOTBALL_DATABASE_URL'):
+        if separator and key in ('FOOTBALL_STORAGE', 'FOOTBALL_DATABASE_URL','MCP_RUNTIME_DATABASE_URL',
+                                  'MCP_ORIGIN','MCP_ISSUER','MCP_PUBLISHABLE_KEY','MCP_OAUTH_CLIENTS'):
             value = value.strip().strip('"\'')
             if value:
                 os.environ.setdefault(key, value)

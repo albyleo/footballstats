@@ -1,0 +1,204 @@
+"""Protocol and permission checks with disposable test identity and no live secrets."""
+import json
+import os
+from pathlib import Path
+import sys
+import time
+import unittest
+from unittest.mock import patch, Mock, MagicMock
+from uuid import uuid4
+
+import jwt
+from cryptography.hazmat.primitives.asymmetric import ec
+from starlette.testclient import TestClient
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
+import mcp_endpoint as endpoint
+import mcp_tools
+import mcp_analytics
+import cloud_store
+import webapp
+import setup_mcp
+
+CLIENT, USER = str(uuid4()), str(uuid4())
+ORIGIN = 'https://testserver'
+ISSUER = 'https://testproject.supabase.co/auth/v1'
+ENV = dict(MCP_ISSUER=ISSUER,MCP_ORIGIN=ORIGIN,MCP_PUBLISHABLE_KEY='sb_publishable_test',
+           MCP_OAUTH_CLIENTS=json.dumps({CLIENT:'https://example.test/return'}),
+           MCP_RUNTIME_DATABASE_URL='test', FOOTBALL_DATABASE_URL='test',
+           FOOTBALL_STORAGE='supabase',FOOTBALL_PREMIUM_MODE='open')
+SIGNER = ec.generate_private_key(ec.SECP256R1())
+KEY = jwt.PyJWK.from_dict(dict(jwt.algorithms.ECAlgorithm.to_jwk(SIGNER.public_key(),as_dict=True),
+                              kid='test',alg='ES256'))
+ARGS = {
+    'get_data_coverage':{},'get_team_stats':{'team':'Roma'},'get_player_stats':{'player':'Rossi'},
+    'get_next_matches':{},'compare_teams':{'team':'Roma','opponent':'Lazio'},
+    'get_recent_form':{'team':'Roma'},'get_home_away_stats':{'team':'Roma'},
+    'get_expected_goals':{'team':'Roma'},'get_elo_rating':{},'get_match_forecast':{'team':'Roma'},
+    'detect_patterns':{},'get_player_availability':{'team':'Roma'},'get_historical_odds':{}
+}
+
+
+def signed(**changes):
+    now = int(time.time())
+    claims = dict(sub=USER,client_id=CLIENT,iss=ISSUER,aud=ORIGIN+'/mcp',exp=now+120,iat=now,
+                  mycombo_read=True,role='authenticated',is_anonymous=False)
+    return jwt.encode({**claims,**changes},SIGNER,algorithm='ES256',headers={'kid':'test'})
+
+
+def sample():
+    base = dict(league='Serie A',season='2026/2027')
+    fixture = dict(**base,id='new',date='2099-12-30',home='Roma',away='Lazio')
+    game = dict(**fixture,dc=[1.5,1.1,-.05],ml=[1.4,1.2],patterns=[],features=[])
+    archive = dict(**base,history=[dict(home='Roma',away='Lazio',odds={'pre':{'1x2':[2,3,4]}})],
+                   fixtures=[game],clubs={'Roma':dict(played=1,elo=1510)})
+    forecast = dict(revision=123,cutoff='2026-10-11',trained='2026-10-11',leagues=[archive])
+    row = dict(**base,provider='mock',fixture='old',fetched_at='2026-10-10',date='2026-10-10')
+    team = dict(**row,team='Roma',opponent='Lazio',id=1,venue='away',stats={'goals':1,'shots-on-target':0},outcome='V')
+    other = dict(**row,team='Lazio',opponent='Roma',id=2,venue='home',stats={'goals':0},outcome='S')
+    player = dict(team,id=42,name='Rossi',starter=True,minutes=45,stats={'goals':1})
+    return dict(revision=123,teams=[team,other],players=[player],warnings=[],upcoming=[fixture],
+                forecast=forecast,pitch_reports=[])
+
+
+class MCPTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ,ENV))
+        self.enterContext(patch.object(endpoint,'jwks',return_value=Mock(get_signing_keys=lambda:[KEY])))
+        self.client = self.enterContext(TestClient(webapp.app,base_url=ORIGIN))
+        self.headers = {'accept':'application/json, text/event-stream','Authorization':'Bearer '+signed()}
+
+    def call(self,name,args):
+        return self.client.post('/mcp',headers=self.headers,json={'jsonrpc':'2.0','id':1,'method':'tools/call',
+                                 'params':{'name':name,'arguments':args}})
+
+    def test_metadata_and_disabled_by_default(self):
+        a = self.client.post('/mcp')
+        self.assertEqual(a.status_code,401)
+        self.assertIn('oauth-protected-resource/mcp',a.headers['www-authenticate'])
+        self.assertEqual(self.client.get('/.well-known/oauth-protected-resource/mcp').json()['resource'],ORIGIN+'/mcp')
+        consent = self.client.get('/oauth/consent')
+        self.assertIn("frame-ancestors 'none'",consent.headers['content-security-policy'])
+        self.assertEqual(set(self.client.get('/oauth/consent/config').json()),{'issuer','publishable','clients'})
+        for name,value in [('MCP_RUNTIME_DATABASE_URL',''),('FOOTBALL_PREMIUM_MODE','disabled'),
+                           ('MCP_PUBLISHABLE_KEY','sb_secret_hidden'),('FOOTBALL_STORAGE','local')]:
+            with patch.dict(os.environ,{name:value}):
+                self.assertEqual(self.client.post('/mcp').status_code,404)
+                self.assertEqual(self.client.get('/oauth/consent/config').status_code,404)
+
+    def test_invalid_claims_and_origins_never_reach_db(self):
+        with patch.object(cloud_store,'connect',side_effect=AssertionError('unexpected access')):
+            for change in (dict(aud='authenticated'),dict(iss='https://invalid.test'),dict(exp=1),
+                           dict(mycombo_read=False),dict(client_id=str(uuid4())),dict(is_anonymous=True),
+                           dict(role='service_role'),dict(sub='bad')):
+                response = self.client.post('/mcp',headers={'authorization':'Bearer '+signed(**change)})
+                self.assertEqual(response.status_code,401)
+            self.assertEqual(self.client.post('/mcp',headers={**self.headers,'origin':'https://invalid.test'}).status_code,403)
+            self.assertEqual(self.client.post('/mcp?access_token=invalid').status_code,403)
+            self.assertEqual(self.client.get('/mcp').status_code,405)
+
+    def test_chatgpt_bootstrap_and_revocation(self):
+        callback = 'https://chatgpt.com/connector/oauth/xyz-123'
+        with (patch.dict(os.environ, MCP_OAUTH_CLIENTS='chatgpt'),
+              patch.object(cloud_store,'connect') as db):
+            self.assertEqual(self.client.get('/.well-known/oauth-protected-resource/mcp').status_code,200)
+            self.assertEqual(self.client.post('/mcp').status_code,401)
+            self.assertEqual(self.client.get('/oauth/consent').status_code,200)
+            db.assert_not_called()
+            conn = db.return_value.__enter__.return_value
+            conn.execute.return_value.fetchall.side_effect = [[],[(CLIENT,callback)]]
+            config = '/oauth/consent/config'
+            self.assertEqual(self.client.get(config).json()['clients'],{})
+            self.assertEqual(self.client.get(config).json()['clients'],{CLIENT:callback})
+            conn.execute.return_value.fetchone.side_effect = [None,(123,),(-1,)]
+            with patch.object(mcp_tools,'cached',return_value={'revision':123}) as cache:
+                self.assertEqual(self.call('get_data_coverage',{}).status_code,403)
+                response = self.call('get_data_coverage',{})
+                self.assertFalse(response.json()['result']['isError'])
+                self.assertEqual(self.call('get_data_coverage',{}).status_code,403)
+                cache.assert_called_once()
+            sql,params = conn.execute.call_args.args
+            self.assertIn('mcp_api.chatgpt_clients',sql)
+            self.assertEqual(list(map(str,params)),[USER,CLIENT,ORIGIN+'/mcp',ORIGIN+'/mcp',CLIENT])
+            db.side_effect = RuntimeError('private')
+            self.assertEqual(self.client.get(config).status_code,503)
+            self.assertEqual(self.call('get_data_coverage',{}).status_code,503)
+
+    def test_malformed_client_settings_fail_closed(self):
+        for value in ('null','', '{}', '[]','chatgpt.com','{"invalid":"https://example.test/return"}'):
+            with patch.dict(os.environ,MCP_OAUTH_CLIENTS=value):
+                self.assertEqual(self.client.post('/mcp').status_code,404)
+
+    def test_grant_requires_unique_user_registered_callback_and_hook(self):
+        with patch.dict(os.environ,MCP_OAUTH_CLIENTS='chatgpt'):
+            for users,client,callback,claims in (
+                    ([],True,True,{}), ([(USER,),('other',)],True,True,{}),
+                    ([(USER,)],False,True,{}), ([(USER,)],True,False,{}), ([(USER,)],True,True,{})):
+                conn = MagicMock()
+                conn.execute.return_value.fetchall.return_value = users
+                conn.execute.return_value.fetchone.side_effect = [client,callback,(claims,)]
+                with self.assertRaises(ValueError):
+                    setup_mcp.grant_chatgpt(conn,CLIENT)
+                self.assertIs(conn.transaction.return_value.__exit__.call_args.args[0],ValueError)
+            conn = MagicMock()
+            conn.execute.return_value.fetchall.return_value = [(USER,)]
+            conn.execute.return_value.fetchone.side_effect = [True,True,({'mycombo_read':True,'aud':ORIGIN+'/mcp'},)]
+            with patch('builtins.print'):
+                setup_mcp.grant_chatgpt(conn,CLIENT)
+            self.assertIsNone(conn.transaction.return_value.__exit__.call_args.args[0])
+
+    def test_denial_limit_and_storage_failure_are_closed(self):
+        with patch.object(endpoint,'admit',side_effect=[-1,-2,Exception('private')]):
+            self.assertEqual(self.call('get_data_coverage',{}).status_code,403)
+            self.assertEqual(self.call('get_data_coverage',{}).status_code,429)
+            failed = self.call('get_data_coverage',{})
+            self.assertEqual(failed.status_code,503)
+            self.assertNotIn('private',failed.text)
+
+    def test_all_tools_and_rejected_inputs(self):
+        archive = mcp_analytics.Archive(sample())
+        from datetime import datetime, timezone
+        def fake(name,args,rev):
+            self.assertEqual(rev,123)
+            return archive.query(name,args,datetime.now(timezone.utc))
+        with (patch.object(endpoint,'admit',return_value=123),
+              patch.object(mcp_tools,'cached',side_effect=fake) as cache,
+              patch('urllib.request.urlopen',side_effect=AssertionError('network'))):
+            response = self.client.post('/mcp',headers=self.headers,json={'id':1,'jsonrpc':'2.0','method':'tools/list'})
+            tools = response.json()['result']['tools']
+            self.assertEqual(set(ARGS),{tool['name'] for tool in tools})
+            self.assertTrue(all(tool['annotations']['readOnlyHint'] for tool in tools))
+            self.assertTrue(all(tool['_meta']['securitySchemes']==[{'type':'oauth2','scopes':['openid']}]
+                                for tool in tools))
+            for tool,params in ARGS.items():
+                with self.subTest(tool=tool):
+                    response = self.call(tool,dict(league='Serie A',**params))
+                    self.assertEqual(response.headers['cache-control'],'no-store')
+                    result = response.json()['result']
+                    self.assertFalse(result['isError'],result)
+                    self.assertIn('structuredContent',result)
+            cache.reset_mock()
+            for tool,args in [('query',{}),('get_next_matches',{'league':'A','limit':21}),
+                              ('get_data_coverage',{'sql':'example'}),('get_recent_form',{'league':'L','team':'X','last_n':1})]:
+                result = self.call(tool,args).json()
+                self.assertTrue('error' in result or result['result']['isError'])
+            cache.assert_not_called()
+
+    def test_sample_and_cache_invalidation(self):
+        from datetime import datetime,timezone
+        archive = mcp_analytics.Archive(sample())
+        now = datetime.now(timezone.utc)
+        common = dict(league='Serie A',season='',team='Roma')
+        result = archive.query('get_team_stats',dict(**common,last_n=5,venue='all'),now)
+        self.assertEqual(result['stats']['shots-on-target']['total'],0)
+        self.assertIsNone(result['stats']['xg']['mean'])
+        player = archive.query('get_player_stats',dict(**common,last_n=5,venue='all',player='Rossi'),now)
+        self.assertEqual(player['stats']['goals']['per90'],2)
+        self.assertEqual(archive.query('get_player_availability',common,now)['status'],'missing')
+        self.assertIn('lightgbm',archive.query('get_match_forecast',common,now))
+        archive.raw['forecast']['revision'] -= 1
+        self.assertEqual(archive.query('get_match_forecast',common,now)['status'],'stale')
+        self.assertNotEqual(mcp_tools.cache_key('test',{},1),mcp_tools.cache_key('test',{},2))
+        cache = cloud_store.SnapshotCache(reader=Mock(side_effect=[{'revision':1},{'revision':2}]))
+        self.assertEqual(cache.get()['revision'],1)
+        self.assertEqual(cache.get(required_revision=2)['revision'],2)

@@ -71,10 +71,11 @@ class SnapshotCache:
         self.expires = 0
         self.retry_at = 0
 
-    def get(self):
+    def get(self, *, required_revision=None):
         with self.lock:
             now = monotonic()
-            if self.value is not None and now < self.expires:
+            if (self.value is not None and now < self.expires
+                    and (required_revision is None or self.value['revision'] >= required_revision)):
                 return self.value
             if now < self.retry_at:
                 raise StorageUnavailable('Database temporaneamente non disponibile. Riprova tra poco.')

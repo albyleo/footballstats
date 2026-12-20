@@ -7,6 +7,8 @@ dependencies = [
     "starlette>=1.6,<2",
     "uvicorn>=0.52,<1",
     "psycopg[binary]>=3.2,<4",
+    "mcp==2.2.0",
+    "PyJWT[crypto]>=2.13,<3",
 ]
 
 # Deploy the application directly; do not build/install the repository as a package.

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10140f">
+  <title>Autorizza l’accesso | MyCombo srl</title>
+  <link rel="icon" href="/static/owl-logo.svg">
+  <link rel="stylesheet" href="/static/mcp-consent.css">
+  <script defer src="/static/mcp-consent.js"></script>
+</head>
+<body>
+  <main>
+    <header><img src="/static/owl-logo.svg" alt="" width="44" height="44"> MyCombo srl</header>
+    <section>
+      <p class="label">ACCESSO AI DATI · MCP</p>
+      <h1 id="heading">Collega il tuo assistente</h1>
+      <p id="status" role="status">Verifica della richiesta in corso…</p>
+      <form id="login" method="post" hidden>
+        <label>Email <input id="email" type="email" autocomplete="username" required></label>
+        <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
+        <button>Continua</button>
+      </form>
+      <div id="approval" hidden>
+        <p>Potrà leggere statistiche, assenze segnalate, quote storiche e previsioni. I risultati richiesti verranno inviati al servizio collegato.</p>
+        <p>Non potrà modificare l’archivio, avviare download o leggere le chiavi dei fornitori.</p>
+        <div class="actions">
+          <button id="deny">Rifiuta</button>
+          <button id="allow">Autorizza la lettura</button>
+        </div>
+      </div>
+      <noscript>Per accedere occorre abilitare JavaScript.</noscript>
+    </section>
+    <footer>MyCombo Premium / Sola lettura</footer>
+  </main>
+</body>
+</html>
