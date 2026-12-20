@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import lru_cache
 import json
+import logging
 import os
 import re
 from uuid import UUID
@@ -16,15 +17,14 @@ from pathlib import Path
 import cloud_store
 
 NO_STORE = {'Cache-Control':'no-store'}
+LOG = logging.getLogger(__name__)
 CONSENT = Path(__file__).resolve().with_name('mcp_consent.html')
 
 
 @dataclass(frozen=True)
-class Settings:
+class Resource:
     origin: str
     issuer: str
-    clients: dict | None  # None selects the explicit ChatGPT grant registry.
-    publishable: str
 
     @property
     def resource(self):
@@ -35,35 +35,76 @@ class Settings:
         return self.origin+'/.well-known/oauth-protected-resource/mcp'
 
 
-def settings():
-    if (os.getenv('FOOTBALL_STORAGE')!='supabase' or os.getenv('FOOTBALL_PREMIUM_MODE','open')!='open'
-        or not os.getenv('MCP_RUNTIME_DATABASE_URL') or not os.getenv('FOOTBALL_DATABASE_URL')):
+@dataclass(frozen=True)
+class Settings(Resource):
+    clients: dict | None  # None selects the explicit ChatGPT grant registry.
+    publishable: str
+
+
+def _value(name):
+    value = os.getenv(name,'').strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+        value = value[1:-1].strip()
+    return value
+
+
+def _invalid(name):
+    # Never include environment values, request headers, tokens or exception details.
+    LOG.warning('MyCombo MCP configuration: check %s',name)
+    return None
+
+
+def resource_settings():
+    """Public OAuth discovery must not depend on database logins or registered clients."""
+    if os.getenv('FOOTBALL_STORAGE')!='supabase':
+        return _invalid('FOOTBALL_STORAGE')
+    if os.getenv('FOOTBALL_PREMIUM_MODE','open')!='open':
+        return _invalid('FOOTBALL_PREMIUM_MODE')
+    origin = _value('MCP_ORIGIN').rstrip('/').removesuffix('/mcp')
+    issuer = _value('MCP_ISSUER').rstrip('/')
+    if not re.fullmatch(r'https://[a-z0-9.-]+',origin):
+        return _invalid('MCP_ORIGIN')
+    if re.fullmatch(r'https://[a-z0-9]+\.supabase\.co',issuer):
+        issuer += '/auth/v1'
+    if not re.fullmatch(r'https://[a-z0-9]+\.supabase\.co/auth/v1',issuer):
+        return _invalid('MCP_ISSUER')
+    return Resource(origin,issuer)
+
+
+def settings(resource=None):
+    resource = resource or resource_settings()
+    if not resource:
         return None
-    origin = os.getenv('MCP_ORIGIN','').rstrip('/')
-    issuer = os.getenv('MCP_ISSUER','').rstrip('/')
-    public = os.getenv('MCP_PUBLISHABLE_KEY','')
+    for name in ('MCP_RUNTIME_DATABASE_URL','FOOTBALL_DATABASE_URL'):
+        if not os.getenv(name,'').strip():
+            return _invalid(name)
+    public = _value('MCP_PUBLISHABLE_KEY')
+    if not re.fullmatch(r'sb_publishable_[a-zA-Z0-9_-]+',public):
+        return _invalid('MCP_PUBLISHABLE_KEY')
     try:
-        raw = os.getenv('MCP_OAUTH_CLIENTS','{}').strip()
+        raw = _value('MCP_OAUTH_CLIENTS')
         clients = None if raw == 'chatgpt' else json.loads(raw)
-        if not (re.fullmatch(r'https://[a-z0-9.-]+',origin)
-                and re.fullmatch(r'https://[a-z0-9]+\.supabase\.co/auth/v1',issuer)
-                and re.fullmatch(r'sb_publishable_[a-zA-Z0-9_-]+',public)):
-            return None
         if raw != 'chatgpt' and not (isinstance(clients,dict) and clients
                 and all(str(UUID(cid))==cid and re.fullmatch(r'https://[a-zA-Z0-9.-]+/[a-zA-Z0-9_./-]+',url)
                         for cid,url in clients.items())):
-            return None
+            return _invalid('MCP_OAUTH_CLIENTS')
     except (ValueError,TypeError):
-        return None
-    return Settings(origin,issuer,clients,public)
+        return _invalid('MCP_OAUTH_CLIENTS')
+    return Settings(resource.origin,resource.issuer,clients,public)
 
 
 def valid_host(cfg,headers):
-    return cfg and headers.getlist('host')==[cfg.origin[8:]]
+    if not cfg:
+        return False
+    hosts = headers.getlist('host')
+    if len(hosts)!=1 or hosts[0].lower() not in (cfg.origin[8:],cfg.origin[8:]+':443'):
+        _invalid('MCP_ORIGIN (Host mismatch)')
+        return False
+    return True
 
 
 async def discovery(request):
-    cfg = settings()
+    cfg = resource_settings()
     if not valid_host(cfg,request.headers):
         return Response(status_code=404,headers=NO_STORE)
     return JSONResponse(dict(resource=cfg.resource,resource_name='MyCombo',
@@ -147,20 +188,23 @@ def admit(token,cfg):
 class RemoteMCP:
     async def __call__(self,scope,receive,send):
         headers = Headers(scope=scope)
-        cfg = settings()
+        resource = resource_settings()
         async def reject(status,extra=None):
             await Response(status_code=status,headers={**NO_STORE,**(extra or {})})(scope,receive,send)
-        if not valid_host(cfg,headers):
+        if not valid_host(resource,headers):
             return await reject(404)
-        if headers.getlist('origin') not in ([],[cfg.origin]) or scope.get('query_string'):
+        if headers.getlist('origin') not in ([],[resource.origin]) or scope.get('query_string'):
             return await reject(403)
+        challenge = {'WWW-Authenticate':f'Bearer resource_metadata="{resource.metadata}", scope="openid"'}
         if scope['method'] != 'POST':
-            return await reject(405,{'Allow':'POST'})
-        challenge = {'WWW-Authenticate':f'Bearer resource_metadata="{cfg.metadata}", scope="openid"'}
+            return await reject(405,{'Allow':'POST',**challenge})
+        cfg = settings(resource)
         auth = headers.getlist('authorization')
         match = re.fullmatch(r'Bearer ([a-z0-9_.-]{10,8192})',auth[0],re.I) if len(auth)==1 else None
         if not match:
             return await reject(401,challenge)
+        if not cfg:
+            return await reject(503)
         try:
             rev = await run_in_threadpool(admit,match[1],cfg)
         except Exception:
@@ -173,7 +217,8 @@ class RemoteMCP:
             return await reject(429,{'Retry-After':str(60-datetime.now(timezone.utc).second)})
         from mcp.server.transport_security import TransportSecuritySettings
         from mcp_tools import api, revision
-        security = TransportSecuritySettings(allowed_hosts=[cfg.origin[8:]],allowed_origins=[cfg.origin])
+        security = TransportSecuritySettings(allowed_hosts=[cfg.origin[8:],cfg.origin[8:]+':443'],
+                                             allowed_origins=[cfg.origin])
         transport = api.streamable_http_app(stateless_http=True,json_response=True,
                     transport_security=security,max_request_body_size=16384)
         token = revision.set(rev)

@@ -80,11 +80,45 @@ class MCPTests(unittest.TestCase):
         consent = self.client.get('/oauth/consent')
         self.assertIn("frame-ancestors 'none'",consent.headers['content-security-policy'])
         self.assertEqual(set(self.client.get('/oauth/consent/config').json()),{'issuer','publishable','clients'})
-        for name,value in [('MCP_RUNTIME_DATABASE_URL',''),('FOOTBALL_PREMIUM_MODE','disabled'),
-                           ('MCP_PUBLISHABLE_KEY','sb_secret_hidden'),('FOOTBALL_STORAGE','local')]:
+        for name,value in [('MCP_ORIGIN',''),('FOOTBALL_PREMIUM_MODE','disabled'),
+                           ('MCP_ISSUER','https://invalid.test'),('FOOTBALL_STORAGE','local')]:
             with patch.dict(os.environ,{name:value}):
+                self.assertEqual(self.client.get('/.well-known/oauth-protected-resource').status_code,404)
                 self.assertEqual(self.client.post('/mcp').status_code,404)
                 self.assertEqual(self.client.get('/oauth/consent/config').status_code,404)
+
+    def test_public_discovery_is_independent_of_private_configuration(self):
+        with patch.object(cloud_store,'connect',side_effect=AssertionError('unexpected DB access')) as db:
+            for name,value in [('MCP_RUNTIME_DATABASE_URL',''),('FOOTBALL_DATABASE_URL',''),
+                               ('MCP_PUBLISHABLE_KEY','sb_secret_hidden'),('MCP_OAUTH_CLIENTS','{}')]:
+                with patch.dict(os.environ,{name:value}), self.assertLogs(endpoint.LOG,level='WARNING') as logs:
+                    for suffix in ('','/mcp'):
+                        response = self.client.get('/.well-known/oauth-protected-resource'+suffix)
+                        self.assertEqual(response.status_code,200)
+                        self.assertEqual(response.json()['authorization_servers'],[ISSUER])
+                        self.assertNotIn('sb_secret_hidden',response.text)
+                    challenge = self.client.post('/mcp')
+                    self.assertEqual(challenge.status_code,401)
+                    self.assertIn(ORIGIN+'/.well-known/oauth-protected-resource/mcp',
+                                  challenge.headers['www-authenticate'])
+                    self.assertEqual(self.call('get_data_coverage',{}).status_code,503)
+                    self.assertEqual(self.client.get('/oauth/consent/config').status_code,404)
+                    self.assertIn(name,str(logs.output))
+                    self.assertNotIn('sb_secret_hidden',str(logs.output))
+            db.assert_not_called()
+
+    def test_copied_env_values_and_strict_host(self):
+        with patch.dict(os.environ,MCP_ORIGIN='  "'+ORIGIN+'/mcp/"\n',
+                        MCP_ISSUER=' '+ISSUER.removesuffix('/auth/v1')+'/\r\n',
+                        MCP_PUBLISHABLE_KEY=' "sb_publishable_test"\n', MCP_OAUTH_CLIENTS="'chatgpt'"):
+            self.assertEqual(endpoint.settings(),endpoint.Settings(ORIGIN,ISSUER,None,'sb_publishable_test'))
+            path = '/.well-known/oauth-protected-resource/mcp'
+            response = self.client.get(path,headers={'host':'testserver:443'})
+            self.assertEqual(response.json()['resource'],ORIGIN+'/mcp')
+            self.assertEqual(self.client.get('/oauth/consent').status_code,200)
+            for host in ('testserver.invalid','testserver:8080'):
+                with self.assertLogs(endpoint.LOG,level='WARNING'):
+                    self.assertEqual(self.client.get(path,headers={'host':host,'x-forwarded-host':'testserver'}).status_code,404)
 
     def test_invalid_claims_and_origins_never_reach_db(self):
         with patch.object(cloud_store,'connect',side_effect=AssertionError('unexpected access')):
@@ -127,7 +161,8 @@ class MCPTests(unittest.TestCase):
     def test_malformed_client_settings_fail_closed(self):
         for value in ('null','', '{}', '[]','chatgpt.com','{"invalid":"https://example.test/return"}'):
             with patch.dict(os.environ,MCP_OAUTH_CLIENTS=value):
-                self.assertEqual(self.client.post('/mcp').status_code,404)
+                self.assertEqual(self.call('get_data_coverage',{}).status_code,503)
+                self.assertEqual(self.client.get('/oauth/consent/config').status_code,404)
 
     def test_grant_requires_unique_user_registered_callback_and_hook(self):
         with patch.dict(os.environ,MCP_OAUTH_CLIENTS='chatgpt'):

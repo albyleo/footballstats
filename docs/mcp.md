@@ -122,7 +122,15 @@ Le metriche mancanti restano `null`. Un valore assente non dimostra l’assenza 
 
 Il ruolo `football_reader` legge l’archivio con transazioni di sola lettura. `mycombo_runtime` controlla il permesso e il budget a ogni POST autenticata, incluso il protocollo, senza accesso diretto allo schema sportivo. Il limite è di 30 richieste per utente per minuto UTC su tutte le istanze. Le risposte sono riutilizzabili per 60 secondi a parità di revisione, data UTC, strumento e filtri. La cache PostgreSQL ha 512 slot e non contiene token. Il controllo delle firme legge le chiavi pubbliche Supabase con cache locale di cinque minuti.
 
-In caso di errore, HTTP 404 indica una configurazione incompleta, un dominio diverso o la modalità Premium disattivata. HTTP 401 indica che serve un access token valido per la risorsa. HTTP 403 indica un accesso non autorizzato. HTTP 429 richiede di attendere il tempo indicato in `Retry-After`. HTTP 503 indica indisponibilità temporanea del servizio di autorizzazione o del database. Non inviare token tramite parametri URL.
+### Diagnosi del collegamento OAuth
+
+Se ChatGPT segnala che non riesce a rilevare OAuth, verifica sul dominio di produzione i passaggi seguenti, in ordine.
+
+1. Apri `/.well-known/oauth-protected-resource/mcp`. Deve rispondere con HTTP 200, `resource` uguale all'URL completo di `/mcp` e `authorization_servers` contenente l'issuer Supabase con il suffisso `/auth/v1`. I metadati pubblici funzionano anche prima della registrazione di un client.
+2. Controlla che una POST senza credenziali a `/mcp` restituisca HTTP 401 e l'intestazione `WWW-Authenticate`. La GET dal browser può restituire 405. Mantieni OAuth obbligatorio.
+3. Controlla che `/oauth/consent/config` restituisca HTTP 200. Un oggetto `clients` vuoto è previsto prima di autorizzare il primo client. Se i metadati funzionano ma il consenso restituisce 404, cerca `MyCombo MCP configuration` nei log di esecuzione di Vercel. Il log indica il nome dell'impostazione da verificare senza mostrarne il valore. Dopo aver modificato le variabili, esegui un nuovo deploy.
+
+HTTP 404 può indicare una configurazione incompleta, un dominio diverso o la modalità Premium disattivata. HTTP 403 indica un accesso non autorizzato. HTTP 429 richiede di attendere il tempo indicato in `Retry-After`. HTTP 503 può indicare configurazione privata incompleta o servizio di autenticazione o database temporaneamente indisponibile. Non inviare token tramite parametri URL.
 
 ## MCP e DuckDB per esperimenti locali
 
