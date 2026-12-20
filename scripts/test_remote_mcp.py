@@ -107,6 +107,32 @@ class MCPTests(unittest.TestCase):
                     self.assertNotIn('sb_secret_hidden',str(logs.output))
             db.assert_not_called()
 
+    def test_password_recovery_is_separate_from_oauth_and_private_data(self):
+        path = '/auth/reset-password'
+        home = self.client.get('/').text
+        self.assertLess(home.index('recovery-link.js'),home.index('gsap.min.js'))
+        self.assertIn('href="/auth/reset-password"',self.client.get('/oauth/consent').text)
+        with (patch.dict(os.environ,MCP_RUNTIME_DATABASE_URL='',MCP_OAUTH_CLIENTS='{}'),
+              patch.object(cloud_store,'connect',side_effect=AssertionError('unexpected DB access')) as db):
+            page = self.client.get(path)
+            self.assertEqual(page.status_code,200)
+            self.assertIn("frame-ancestors 'none'",page.headers['content-security-policy'])
+            self.assertIn("form-action 'none'",page.headers['content-security-policy'])
+            self.assertIn('no-store',page.headers['cache-control'])
+            self.assertEqual(page.headers['referrer-policy'],'no-referrer')
+            self.assertEqual(page.text.count('autocomplete="new-password"'),2)
+            self.assertEqual(self.client.post(path).status_code,405)
+            config = self.client.get(path+'/config')
+            self.assertEqual(config.json(),{'issuer':ISSUER,'publishable':ENV['MCP_PUBLISHABLE_KEY']})
+            self.assertIn('no-store',config.headers['cache-control'])
+            for name in ('recovery-link','reset-password'):
+                self.assertEqual(self.client.get('/static/'+name+'.js').status_code,200)
+            with self.assertLogs(endpoint.LOG,level='WARNING'):
+                self.assertEqual(self.client.get(path,headers={'host':'other.test'}).status_code,404)
+                with patch.dict(os.environ,MCP_PUBLISHABLE_KEY='sb_secret_hidden'):
+                    self.assertEqual(self.client.get(path+'/config').status_code,503)
+            db.assert_not_called()
+
     def test_copied_env_values_and_strict_host(self):
         with patch.dict(os.environ,MCP_ORIGIN='  "'+ORIGIN+'/mcp/"\n',
                         MCP_ISSUER=' '+ISSUER.removesuffix('/auth/v1')+'/\r\n',

@@ -15,5 +15,10 @@ button{color:#11200e;font-weight:650;font-size:15px;background:#b8f36a;cursor:po
 button:disabled{opacity:.55}
 :focus-visible{outline:2px solid #e8ffd2;outline-offset:3px}
 #deny{width:auto;color:#e3ecde;background:transparent}
+a{color:#b8f36a;text-underline-offset:3px}
+.help{text-align:center;margin:16px 0 0}
+.hint{display:block;color:#b9c5b4;font-weight:400;font-size:13px;margin-top:6px}
+.notice{border-left:2px solid #b8f36a;padding:0 12px}
+[hidden]{display:none!important}
 .actions,footer{margin-top:24px}
 @media(max-width:350px){.actions{flex-direction:column-reverse}#deny{width:100%}}

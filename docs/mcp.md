@@ -24,6 +24,25 @@ Il comando verifica il redirect e simula il contenuto del token nella stessa tra
 
 Vedi le guide OpenAI sulla [connessione a ChatGPT](https://developers.openai.com/plugins/deploy/connect-chatgpt) e sui [redirect OAuth](https://developers.openai.com/plugins/build/auth).
 
+### Recupero della password MyCombo
+
+Apri `/auth/reset-password` sul dominio di produzione oppure **Password dimenticata?** durante il collegamento. Inserisci l’email dell’utente Supabase Auth. Usa il messaggio più recente e verifica l’account mostrato prima di impostare la nuova password. Dopo il salvataggio riavvia la connessione dall’assistente.
+
+Questo flusso usa il modello email standard di Supabase e il Site URL della home. Anche i link generati da **Authentication → Users → Reset password** possono arrivare alla home. Il browser legge il frammento di recupero, elimina i parametri dall’indirizzo e verifica la sessione con Supabase prima di mostrare il modulo. La pagina usa il flusso con frammento `type=recovery`. I modelli personalizzati con scambio di codice PKCE o `token_hash` richiedono un gestore dedicato.
+
+Non inoltrare i link di recupero. Se il link è già stato usato, è scaduto o hai ricaricato la pagina, richiedine uno nuovo. Il reset riguarda solo la password dell’account MyCombo. Le credenziali del database e del client OAuth restano invariate.
+
+### Copia locale facoltativa su Windows
+
+Il Client Secret serve al client OAuth di ChatGPT. Tienilo fuori dalle variabili di Vercel e dai file di configurazione del backend. Per conservare una copia locale, salva solo il Client ID in `.secrets/chatgpt-client-id.txt`. La cartella è esclusa da Git e Vercel. Da PowerShell, nella radice del progetto, esegui il primo comando e inserisci il segreto soltanto al prompt mascherato. Il secondo comando verifica la leggibilità della copia.
+
+```powershell
+.\scripts\save_chatgpt.ps1
+.\scripts\save_chatgpt.ps1 -Check
+```
+
+Il file `.secrets/chatgpt.xml` contiene l'identificativo pubblico e il segreto cifrato con [Windows DPAPI](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/export-clixml). Il segreto è recuperabile con lo stesso account sullo stesso PC, anche dai programmi eseguiti con quell'account. Mantieni una copia in un gestore di password se devi cambiare computer. Lo script evita di sovrascrivere una copia esistente. La verifica locale non autentica il client su Supabase.
+
 ## Alternativa con Claude o elenco manuale di client
 
 La modalità JSON sostituisce la modalità `chatgpt`. Per più servizi nella stessa installazione includi tutti gli UUID e i redirect autorizzati nella mappa JSON. Conserva i permessi individuali anche in questa modalità.

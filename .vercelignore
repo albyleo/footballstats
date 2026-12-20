@@ -3,6 +3,7 @@
 **/__pycache__/
 .env
 .env.*
+.secrets/
 .mcp.json
 *.duckdb
 *.duckdb.wal

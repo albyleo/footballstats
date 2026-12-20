@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#10140f">
   <title>Autorizza l’accesso | MyCombo srl</title>
   <link rel="icon" href="/static/owl-logo.svg">
-  <link rel="stylesheet" href="/static/mcp-consent.css">
+  <link rel="stylesheet" href="/static/mcp-consent.css?v=2">
   <script defer src="/static/mcp-consent.js"></script>
 </head>
 <body>
@@ -20,6 +20,7 @@
         <label>Email <input id="email" type="email" autocomplete="username" required></label>
         <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
         <button>Continua</button>
+        <p class="help"><a href="/auth/reset-password" target="_blank" rel="noopener noreferrer">Password dimenticata?</a></p>
       </form>
       <div id="approval" hidden>
         <p>Potrà leggere statistiche, assenze segnalate, quote storiche e previsioni. I risultati richiesti verranno inviati al servizio collegato.</p>

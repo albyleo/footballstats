@@ -19,6 +19,7 @@ import cloud_store
 NO_STORE = {'Cache-Control':'no-store'}
 LOG = logging.getLogger(__name__)
 CONSENT = Path(__file__).resolve().with_name('mcp_consent.html')
+RESET_PASSWORD = CONSENT.with_name('reset_password.html')
 
 
 @dataclass(frozen=True)
@@ -71,6 +72,13 @@ def resource_settings():
     return Resource(origin,issuer)
 
 
+def publishable_key():
+    public = _value('MCP_PUBLISHABLE_KEY')
+    if not re.fullmatch(r'sb_publishable_[a-zA-Z0-9_-]+',public):
+        return _invalid('MCP_PUBLISHABLE_KEY')
+    return public
+
+
 def settings(resource=None):
     resource = resource or resource_settings()
     if not resource:
@@ -78,9 +86,9 @@ def settings(resource=None):
     for name in ('MCP_RUNTIME_DATABASE_URL','FOOTBALL_DATABASE_URL'):
         if not os.getenv(name,'').strip():
             return _invalid(name)
-    public = _value('MCP_PUBLISHABLE_KEY')
-    if not re.fullmatch(r'sb_publishable_[a-zA-Z0-9_-]+',public):
-        return _invalid('MCP_PUBLISHABLE_KEY')
+    public = publishable_key()
+    if not public:
+        return None
     try:
         raw = _value('MCP_OAUTH_CLIENTS')
         clients = None if raw == 'chatgpt' else json.loads(raw)
@@ -131,11 +139,28 @@ async def consent(request):
         except Exception:
             return Response(status_code=503,headers=NO_STORE)
         return JSONResponse(dict(issuer=cfg.issuer,clients=clients,publishable=cfg.publishable),headers=NO_STORE)
+    return auth_page(CONSENT,cfg.issuer)
+
+
+def auth_page(page,issuer):
     policy = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
               "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; "
-              "connect-src 'self' "+cfg.issuer.split('/auth/')[0])
-    return FileResponse(CONSENT,headers={**NO_STORE,'Content-Security-Policy':policy,
+              "connect-src 'self' "+issuer.split('/auth/')[0])
+    return FileResponse(page,headers={**NO_STORE,'Content-Security-Policy':policy,
                         'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY'})
+
+
+async def reset_password(request):
+    # Recovery is handled directly by Supabase Auth. No DB connection or OAuth grant required.
+    resource = resource_settings()
+    if not valid_host(resource,request.headers):
+        return Response(status_code=404,headers=NO_STORE)
+    if request.url.path.endswith('/config'):
+        key = publishable_key()
+        if not key:
+            return Response(status_code=503,headers=NO_STORE)
+        return JSONResponse(dict(issuer=resource.issuer,publishable=key),headers=NO_STORE)
+    return auth_page(RESET_PASSWORD,resource.issuer)
 
 
 @lru_cache(maxsize=2)
@@ -236,6 +261,8 @@ class RemoteMCP:
 
 
 routes = [Route('/mcp',RemoteMCP()),
+          Route('/auth/reset-password',reset_password),
+          Route('/auth/reset-password/config',reset_password),
           Route('/.well-known/oauth-protected-resource/mcp',discovery),
           Route('/.well-known/oauth-protected-resource',discovery),
           Route('/oauth/consent',consent),Route('/oauth/consent/config',consent)]
