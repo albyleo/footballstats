@@ -26,6 +26,23 @@
     }
   };
   document.querySelector('.app-header nav')?.append(button);
+  if (!docs && location.pathname!=='/admin' && document.querySelector('.app-header nav')) {
+    fetch('/auth/web/me',{cache:'no-store',redirect:'error'}).then(async response=>{
+      if (!response.ok) return;
+      const profile = await response.json();
+      if (profile.admin) {
+        const link = document.createElement('a');
+        link.href='/admin';
+        link.textContent='Gestisci accessi';
+        button.before(link);
+      }
+      if (profile.premium===false) {
+        window.myComboBasic=true;
+        for (const a of document.querySelectorAll('.app-header nav a[href^="/premium"]')) a.remove();
+        for (const a of document.querySelectorAll('a.profile-link')) a.replaceWith(a.textContent);
+      }
+    }).catch(()=>{});
+  }
   window.myComboFetch = async (path,options={})=>{
     const response = await fetch(path,{...options,cache:'no-store',credentials:'same-origin',redirect:'error'});
     if (response.status===401) {

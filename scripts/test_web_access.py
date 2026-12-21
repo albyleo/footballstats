@@ -18,6 +18,7 @@ from starlette.testclient import TestClient
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
 import mcp_endpoint
 import web_auth
+import web_social
 import webapp
 import check_web_access
 
@@ -117,12 +118,12 @@ class DashboardTests(unittest.TestCase):
         self.db.return_value = 200
         for path in PAGES:
             self.assertEqual(self.fetch(path).status_code,200)
-            self.assertEqual(self.db.call_args.args[1],[digest,'page'])
+            self.assertEqual(self.db.call_args.args[1],[digest,'premium_page' if path.startswith('/premium') else 'page'])
         self.assertEqual(self.fetch('/api/export.xlsx').status_code,200)
         self.assertEqual(self.db.call_args.args[1],[digest,'export'])
         with patch.object(webapp.forecasting,'report',return_value={'status':'ok'}):
             self.assertEqual(self.fetch('/api/premium/forecasting').status_code,200)
-            self.assertEqual(self.db.call_args.args[1],[digest,'report'])
+            self.assertEqual(self.db.call_args.args[1],[digest,'premium'])
         self.assertEqual(self.client.delete(SESSION,headers={'origin':ORIGIN}).status_code,204)
         self.assertIn('web_logout',self.db.call_args.args[0])
         self.assertEqual(self.db.call_args.args[1],[digest])
@@ -162,3 +163,93 @@ class DashboardTests(unittest.TestCase):
         with patch.dict(os.environ,MCP_ORIGIN=''):
             self.assertEqual(self.fetch(ROUTES[1]).status_code,503)
             self.assertEqual(self.client.get('/login').status_code,503)
+
+    def test_remember_is_opt_in(self):
+        self.db.return_value = True
+        self.assertNotIn('Max-Age=2592000',self.login().headers['set-cookie'])
+        self.assertEqual(self.db.call_args.args[1][-2:],['password',False])
+        res = self.client.post(SESSION,headers={'origin':ORIGIN,'authorization':'Bearer '+signed(),
+                                                 'X-MyCombo-Remember':'1'})
+        self.assertIn('Max-Age=2592000',res.headers['set-cookie'])
+        self.assertEqual(self.db.call_args.args[1][-2:],['password',True])
+
+    def test_social_login_pkce_and_no_token_in_browser(self):
+        from base64 import urlsafe_b64encode
+        for provider in ('apple','google'):
+            start = '/auth/web/social?provider='+provider+'&remember=1&next=%2Fpremium%3Fteam%3DRoma'
+            finish = '/auth/web/callback?code='+str(uuid4())
+            token = signed(amr=[dict(method='oauth')])
+            self.db.return_value = True
+            with patch.object(web_social,'enabled',return_value=(provider,)),patch.object(
+                    web_social,'_auth',return_value={'access_token':token,'refresh_token':'never-store'}) as auth:
+                self.assertEqual(self.client.post(start).status_code,403)
+                self.assertEqual(self.client.get(finish).headers['location'],'/login?error=social')
+                auth.assert_not_called()
+                res = self.client.post(start,headers={'origin':ORIGIN})
+                self.assertIn('HttpOnly',res.headers['set-cookie'])
+                url = res.json()['url']
+                self.assertTrue(url.startswith(ISSUER+'/authorize?'))
+                params = parse_qs(urlsplit(url).query)
+                self.assertEqual(params['redirect_to'],[ORIGIN+'/auth/web/callback'])
+                self.assertEqual(params['provider'],[provider])
+                res = self.client.get(finish)
+                self.assertEqual(res.headers['location'],'/premium?team=Roma')
+                verifier = auth.call_args.args[1]['code_verifier']
+                self.assertNotIn(verifier,url)
+                expected = urlsafe_b64encode(sha256(verifier.encode()).digest()).decode().rstrip('=')
+                self.assertEqual(params['code_challenge'],[expected])
+                self.assertNotIn(token,str(res.headers))
+                self.assertNotIn('never-store',str(res.headers))
+                self.assertIn(COOKIE,self.client.cookies)
+                self.assertNotIn(COOKIE+'-pkce',self.client.cookies)
+                self.assertEqual(self.db.call_args.args[1][-2:],[provider,True])
+                self.client.get(finish)
+                auth.assert_called_once()
+
+    def test_social_login_requires_enabled_provider_membership_and_correct_flow(self):
+        callback='/auth/web/callback?code='+str(uuid4())
+        start='/auth/web/social?provider=google&next=//other.example/providers'
+        with patch.object(web_social,'enabled',return_value=('apple',)):
+            self.assertEqual(self.client.post(start,headers={'origin':ORIGIN}).status_code,400)
+            self.assertEqual(self.client.get('/auth/web/providers').json()['providers'],['apple'])
+        with patch.object(web_social,'enabled',return_value=('google',)),patch.object(web_social,'_auth') as auth:
+            def finish(token):
+                auth.return_value={'access_token':token}
+                self.client.post(start,headers={'origin':ORIGIN})
+                return self.client.get(callback).headers['location']
+            self.assertEqual(finish(signed()),'/login?error=social')
+            self.db.assert_not_called()
+            oauth = signed(amr=[dict(method='oauth')])
+            self.assertEqual(self.login(oauth).status_code,401)
+            self.db.return_value = False
+            self.assertEqual(finish(oauth),'/login?error=invite')
+            self.assertNotIn(COOKIE,self.client.cookies)
+            self.db.return_value = True
+            self.assertEqual(finish(oauth),'/providers')
+
+    def test_admin_roles_and_actions(self):
+        route='/auth/web/members'
+        self.assertEqual(self.client.get('/admin').status_code,303)
+        self.assertEqual(self.client.get(route).status_code,401)
+        self.assertEqual(self.client.post(route).status_code,401)
+        self.db.assert_not_called()
+        self.client.cookies.set(COOKIE,'b'*43)
+        self.db.return_value=403
+        self.assertEqual(self.client.get('/admin').status_code,403)
+        self.assertEqual(self.db.call_args.args[1][-1],'admin')
+        self.db.return_value={'status':403}
+        self.assertEqual(self.client.get(route).status_code,403)
+        data=dict(action='allow',emails=[' One@Example.Org ','two@example.org'],premium=True)
+        self.db.reset_mock()
+        self.assertEqual(self.client.post(route,json=data).status_code,403)
+        for invalid in [dict(action='grant_admin'),dict(emails=['x']),dict(emails=['x@a.co']*51),
+                        dict(premium='true'),dict(until='2026-02-31')]:
+            self.assertEqual(self.client.post(route,json={**data,**invalid},headers={'origin':ORIGIN}).status_code,400)
+        self.db.assert_not_called()
+        self.db.return_value={'changed':2}
+        res = self.client.post(route,json=data,headers={'origin':ORIGIN})
+        self.assertEqual(res.json(),{'changed':2})
+        self.assertEqual(res.headers['cache-control'],'private, no-store')
+        self.assertEqual(self.db.call_args.args[1][1:],['allow',['one@example.org','two@example.org'],True,None])
+        self.db.return_value=200
+        self.assertEqual(self.client.get('/admin').status_code,200)

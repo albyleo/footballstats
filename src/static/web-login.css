@@ -10,3 +10,13 @@ h1{font-size:clamp(28px,6vw,36px);letter-spacing:-1.5px}
 section{border-top-color:#c7f54e}
 .help{margin-bottom:0}
 footer{gap:12px;flex-wrap:wrap}
+.remember{display:flex;align-items:center;gap:10px;font-weight:450;color:#d9e2d4;cursor:pointer}
+.remember input{accent-color:#c7f54e;width:18px;height:18px;margin:0}
+.social{justify-content:center;gap:10px;margin-bottom:10px;font:600 16px/1.3 system-ui,sans-serif;min-height:48px}
+.google{color:#202124;background:#fff;border-color:#fff}
+.apple{background:#000;color:white;border:1px solid #808679}
+.social:hover,.social:focus-visible{outline:2px solid #c7f54e;outline-offset:1px}
+.divider{display:flex;gap:10px;align-items:center;color:#aab5a3;font-size:12px;margin:22px 0}
+.divider:before,.divider:after{content:"";flex:1;background:#394334;height:1px}
+#relay{font-size:12px;line-height:1.55}
+.notice{color:#e0f6b6}

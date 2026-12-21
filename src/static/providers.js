@@ -81,7 +81,7 @@ function options(id, values) {
 }
 function profileCell(tr, row, player, detail, exporting) {
   const td = cell(tr, 'td', row.name, player && detail ? row.team : null);
-  if (!exporting && row.entity_id) {
+  if (!exporting && row.entity_id && !window.myComboBasic) {
     const params = new URLSearchParams({
       kind: player ? 'players' : 'teams', league: row.league, season: row.season,
       entity: row.entity_id, metric: $('metric').value, last_n: $('last_n').value,

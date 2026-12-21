@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0e100f">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Gestione accessi | MyCombo srl</title>
+  <link rel="icon" href="/static/owl-logo.svg">
+  <link rel="stylesheet" href="/static/web-admin.css">
+  <script defer src="/static/web-session.js?v=2"></script>
+  <script defer src="/static/web-admin.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <a class="brand" href="/"><img src="/static/owl-logo.svg" alt="" width="36" height="36">MyCombo srl</a>
+    <nav aria-label="Navigazione principale"><a href="/providers">Esplora dati ↗</a></nav>
+  </header>
+  <main>
+    <p class="eyebrow">Area riservata / Amministrazione</p>
+    <h1>Gestione accessi<span>.</span></h1>
+    <div class="summary">
+      <div>Utenti attivi<strong id="active">—</strong></div>
+      <div>In attesa<strong id="pending">—</strong></div>
+      <div>Sessioni web<strong id="devices">—</strong></div>
+    </div>
+    <section>
+      <h2>Autorizza per email</h2>
+      <p>Inserisci fino a 50 indirizzi separati da virgola o su righe diverse. Dopo averli autorizzati, copia il link e condividilo con il gruppo.</p>
+      <form id="allow">
+        <label for="addresses">Indirizzi email</label>
+        <textarea id="addresses" rows="3" placeholder="nome@esempio.it" autocomplete="off" spellcheck="false" maxlength="14000" required></textarea>
+        <div class="options">
+          <label><input id="premium" type="checkbox" checked> Includi Premium</label>
+          <label>Scadenza facoltativa <input type="date" id="until"></label>
+          <button type="submit" class="primary" disabled>Autorizza</button>
+          <button type="button" id="copy">Copia link di accesso</button>
+        </div>
+      </form>
+      <p id="method"></p>
+      <p id="notice" role="status" aria-live="polite"></p>
+    </section>
+    <section>
+      <div class="tools">
+        <h2>Utenti e inviti</h2>
+        <input id="filter" type="search" aria-label="Cerca per email" placeholder="Cerca per email">
+        <button id="refresh" type="button">Aggiorna</button>
+      </div>
+      <div id="rows" aria-live="polite">Caricamento…</div>
+      <p>Le richieste conteggiano report ed esportazioni dal rilascio del pannello. La scadenza include il giorno indicato, con orario italiano. I permessi dei connettori MCP sono separati e restano invariati quando sospendi l’accesso web.</p>
+    </section>
+    <dialog id="edit" aria-labelledby="edit-title">
+      <form id="edit-form">
+        <h2 id="edit-title">Modifica accesso</h2><p id="editing"></p>
+        <label><input type="checkbox" id="edit-premium"> Includi Premium</label>
+        <label>Scadenza facoltativa <input id="edit-until" type="date"></label>
+        <div class="options"><button type="button" id="cancel">Annulla</button><button type="submit" class="primary">Salva</button></div>
+      </form>
+    </dialog>
+  </main>
+</body>
+</html>

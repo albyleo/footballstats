@@ -10,7 +10,7 @@ def dashboard_client(app):
     origin = 'https://testserver'
     def admit(sql,params):
         assert 'mcp_api.web_admit' in sql
-        assert params[1] in ('page','report','export')
+        assert params[1] in ('page','report','export','premium_page','premium')
         return 200
     with (patch.object(web_auth,'site',return_value=(None,origin,'__Host-mycombo')),
           patch.object(web_auth,'query',side_effect=admit),

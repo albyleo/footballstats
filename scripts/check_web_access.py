@@ -10,7 +10,8 @@ def verify(origin):
         raise ValueError('Usa il dominio HTTPS del sito senza percorso.')
     ok = True
     for path in ('/api/providers/report', '/api/premium/report', '/api/premium/forecasting',
-                 '/api/export.xlsx', '/mcp', '/providers', '/premium', '/premium/forecasting'):
+                 '/api/export.xlsx', '/mcp', '/providers', '/premium', '/premium/forecasting',
+                 '/auth/web/members', '/auth/web/me', '/admin'):
         conn = HTTPSConnection(urlsplit(origin).hostname, timeout=15)
         try:
             post = path in ('/api/export.xlsx', '/mcp')
@@ -19,7 +20,7 @@ def verify(origin):
             response = conn.getresponse()
             status = response.status
             valid = 'no-store' in response.getheader('Cache-Control', '').lower()
-            if path.startswith('/api/'):
+            if path.startswith(('/api/', '/auth/web/')):
                 valid &= status == 401 and response.getheader('Content-Type','').startswith('application/json')
             elif path == '/mcp':
                 valid &= status == 401 and response.getheader('WWW-Authenticate','').startswith('Bearer ')

@@ -8,8 +8,8 @@
   <title>Accedi all’archivio | MyCombo srl</title>
   <link rel="icon" href="/static/owl-logo.svg">
   <link rel="stylesheet" href="/static/mcp-consent.css?v=2">
-  <link rel="stylesheet" href="/static/web-login.css">
-  <script defer src="/static/web-login.js"></script>
+  <link rel="stylesheet" href="/static/web-login.css?v=2">
+  <script defer src="/static/web-login.js?v=2"></script>
 </head>
 <body>
   <main>
@@ -17,11 +17,27 @@
     <section aria-labelledby="heading">
       <p class="label">FOOTBALL INTELLIGENCE</p>
       <h1 id="heading">Accedi all’archivio<span>.</span></h1>
-      <p>Usa l’account MyCombo abilitato alla consultazione dei dati.</p>
+      <p>Usa l’indirizzo email con cui hai ricevuto l’invito.</p>
+      <label class="remember"><input id="remember" type="checkbox"> Resta connesso su questo dispositivo</label>
+      <p id="feedback" class="notice" role="alert" hidden></p>
+      <div id="social" hidden>
+        <button id="google" type="button" class="social google" hidden>
+          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.76h3.56c2.08-1.92 3.28-4.74 3.28-8.09Z"/>
+            <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.56-2.76c-.99.66-2.25 1.06-3.72 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84A11 11 0 0 0 12 23Z"/>
+            <path fill="#FBBC05" d="M5.84 14.11a6.6 6.6 0 0 1 0-4.22V7.05H2.18a11 11 0 0 0 0 9.9z"/>
+            <path fill="#EA4335" d="M12 5.36c1.62 0 3.06.56 4.2 1.64l3.15-3.15A10.58 10.58 0 0 0 12 1a11 11 0 0 0-9.82 6.05l3.66 2.84C6.71 7.29 9.14 5.36 12 5.36Z"/>
+          </svg>Continua con Google
+        </button>
+        <button id="apple" type="button" class="social apple" hidden>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.05 12.54c-.03-2.77 2.26-4.11 2.36-4.17a5.08 5.08 0 0 0-4-2.16c-1.69-.18-3.32 1.01-4.17 1.01-.88 0-2.2-.99-3.63-.96A5.35 5.35 0 0 0 3.1 9.02C1.14 12.4 2.6 17.39 4.47 20.13c.93 1.34 2.02 2.83 3.45 2.78 1.4-.06 1.92-.9 3.61-.9 1.67 0 2.16.9 3.62.87 1.5-.03 2.44-1.34 3.34-2.69a11 11 0 0 0 1.53-3.13 4.83 4.83 0 0 1-2.97-4.52ZM14.3 4.42A4.91 4.91 0 0 0 15.43.86a5.03 5.03 0 0 0-3.26 1.69 4.61 4.61 0 0 0-1.16 3.42c1.22.1 2.47-.6 3.29-1.55Z"/></svg>Continua con Apple
+        </button>
+        <p id="relay" hidden>Con Apple, scegli “Condividi la mia email” se hai ricevuto l’invito sul tuo indirizzo abituale.</p>
+        <div class="divider">oppure usa la password</div>
+      </div>
       <form id="login" method="post">
         <label>Email <input id="email" type="email" autocomplete="username" required></label>
         <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
-        <p id="feedback" class="notice" role="alert" hidden></p>
         <button id="submit" disabled>Accedi <span aria-hidden="true">→</span></button>
       </form>
       <p class="help"><a href="/auth/reset-password">Password dimenticata?</a></p>

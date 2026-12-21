@@ -18,6 +18,7 @@ MIGRATION = ROOT/'supabase/migrations/202612190004_mcp.sql'
 CHATGPT_MIGRATION = ROOT/'supabase/migrations/202612190005_mcp_chatgpt.sql'
 CLAUDE_MIGRATION = ROOT/'supabase/migrations/202612210006_mcp_claude.sql'
 WEB_MIGRATION = ROOT/'supabase/migrations/202612210007_dashboard.sql'
+MEMBERS_MIGRATION = ROOT/'supabase/migrations/202612220008_members.sql'
 CLAUDE_CALLBACK = 'https://claude.ai/api/mcp/auth_callback'
 
 
@@ -51,7 +52,7 @@ def provision(conn, origin):
     created = False
     try:
         with conn.transaction():
-            for path in (MIGRATION, CHATGPT_MIGRATION, CLAUDE_MIGRATION, WEB_MIGRATION):
+            for path in (MIGRATION, CHATGPT_MIGRATION, CLAUDE_MIGRATION, WEB_MIGRATION, MEMBERS_MIGRATION):
                 install_migration(conn,path)
             conn.execute(sql.SQL('alter role mycombo_runtime password {}').format(sql.Literal(password)))
             with ENV.open('x',encoding='utf-8') as file:
@@ -180,7 +181,7 @@ def web_access(conn,action,user_id):
     origin = os.environ.get('MCP_ORIGIN','')
     if not re.fullmatch(r'https://[a-z0-9.-]+',origin):
         raise ValueError('Controlla MCP_ORIGIN.')
-    if action not in ('web-init','web-grant','web-revoke','web-status'):
+    if action not in ('web-init','web-grant','web-revoke','web-status','web-admin-init'):
         raise ValueError('Azione non valida.')
     if action in ('web-grant','web-revoke') and not user_id:
         raise ValueError('Specifica --user-id con lo UUID Supabase.')
@@ -199,6 +200,25 @@ def web_access(conn,action,user_id):
                 user_id = users[0][0]
         elif not present:
             raise ValueError('Esegui prima web-init.')
+        if action=='web-admin-init':
+            install_migration(conn,MEMBERS_MIGRATION)
+            if not user_id:
+                owners = conn.execute('''SELECT m.user_id FROM mcp_api.web_members m
+                    WHERE EXISTS(SELECT 1 FROM mcp_api.grants g WHERE g.user_id=m.user_id AND g.resource=%s)
+                    LIMIT 2''',[origin+'/mcp']).fetchall()
+                if len(owners)!=1:
+                    raise ValueError('Specifica --user-id con lo UUID del proprietario.')
+                user_id = owners[0][0]
+            count = conn.execute('''UPDATE mcp_api.web_members m SET is_admin=true
+                FROM auth.users u WHERE u.id=m.user_id AND m.user_id=%s AND NOT m.suspended
+                  AND u.email_confirmed_at IS NOT NULL AND u.deleted_at IS NULL AND NOT u.is_anonymous
+                  AND (u.banned_until IS NULL OR u.banned_until<=now())
+                  AND NOT EXISTS(SELECT 1 FROM mcp_api.web_members WHERE is_admin AND user_id<>%s)''',
+                                 [user_id,user_id]).rowcount
+            if count!=1:
+                raise ValueError('Verifica il proprietario e gli accessi già abilitati.')
+            print('Pannello abilitato per il proprietario. Permessi OAuth invariati.')
+            return
         if action=='web-status':
             counts = conn.execute('''SELECT count(*),
                 (SELECT count(*) FROM mcp_api.web_sessions w
@@ -220,7 +240,7 @@ def web_access(conn,action,user_id):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action',choices=['provision','grant','chatgpt','claude','revoke','status',
-                                           'web-init','web-grant','web-revoke','web-status'])
+                                           'web-init','web-grant','web-revoke','web-status','web-admin-init'])
     parser.add_argument('--origin')
     parser.add_argument('--user-id',type=UUID)
     parser.add_argument('--client-id',type=UUID)
