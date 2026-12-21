@@ -350,10 +350,47 @@ class MCPTests(unittest.TestCase):
 
     def test_expired_oauth_diagnostics(self):
         conn = MagicMock()
-        conn.execute.return_value.fetchone.return_value = ('expired',0,0,None)
+        conn.execute.return_value.fetchone.return_value = ('expired',None,False,0,0,None)
         with patch('builtins.print') as output:
             setup_mcp.connection_status(conn,ORIGIN+'/mcp')
         self.assertIn('Connetti',str(output.call_args_list))
+
+    def test_oauth_diagnostics_identify_pending_step_and_existing_consent(self):
+        from datetime import datetime, timezone
+        expires = datetime(2026,12,21,15,16,tzinfo=timezone.utc)
+        for state,signed_in,consents,sessions,message in [
+                ('pending',False,0,0,'accesso MyCombo'),
+                ('pending',True,0,0,'POST /consent'),
+                ('expired',True,1,1,'ancora presenti'),
+                ('approved',True,1,0,'scambio del codice')]:
+            conn = MagicMock()
+            conn.execute.return_value.fetchone.return_value = (state,expires,signed_in,consents,sessions,None)
+            with patch('builtins.print') as output:
+                setup_mcp.connection_status(conn,ORIGIN+'/mcp',claude=True)
+            text = str(output.call_args_list)
+            self.assertIn(message,text)
+            self.assertNotIn('Connetti',text)
+            if state=='pending':
+                self.assertIn(expires.isoformat(),text)
+
+    def test_claude_status_warns_only_for_basic_and_has_no_writes(self):
+        resource = ORIGIN+'/mcp'
+        for method in ('client_secret_basic','client_secret_post','none',None):
+            conn = MagicMock()
+            conn.execute.return_value.fetchone.return_value = (True,)
+            conn.execute.return_value.fetchall.return_value = [(method,)] if method else []
+            with patch('builtins.print') as output, patch.object(setup_mcp,'connection_status') as status:
+                setup_mcp.claude_status(conn,resource)
+            text = str(output.call_args_list)
+            self.assertEqual('verifica client_secret_post' in text,method=='client_secret_basic')
+            self.assertEqual(status.called, bool(method))
+            if method:
+                status.assert_called_once_with(conn,resource,claude=True)
+                self.assertIn(method,text)
+            self.assertEqual(conn.execute.call_args.args[1],[resource,setup_mcp.CLAUDE_CALLBACK])
+            for call in conn.execute.call_args_list:
+                self.assertTrue(call.args[0].startswith('SELECT'))
+                self.assertNotIn('secret_hash',call.args[0])
 
     def test_sample_and_cache_invalidation(self):
         from datetime import datetime,timezone

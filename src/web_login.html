@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10140f">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Accedi all’archivio | MyCombo srl</title>
+  <link rel="icon" href="/static/owl-logo.svg">
+  <link rel="stylesheet" href="/static/mcp-consent.css?v=2">
+  <link rel="stylesheet" href="/static/web-login.css">
+  <script defer src="/static/web-login.js"></script>
+</head>
+<body>
+  <main>
+    <header><a href="/"><img src="/static/owl-logo.svg" alt="" width="44" height="44">MyCombo srl</a></header>
+    <section aria-labelledby="heading">
+      <p class="label">FOOTBALL INTELLIGENCE</p>
+      <h1 id="heading">Accedi all’archivio<span>.</span></h1>
+      <p>Usa l’account MyCombo abilitato alla consultazione dei dati.</p>
+      <form id="login" method="post">
+        <label>Email <input id="email" type="email" autocomplete="username" required></label>
+        <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
+        <p id="feedback" class="notice" role="alert" hidden></p>
+        <button id="submit" disabled>Accedi <span aria-hidden="true">→</span></button>
+      </form>
+      <p class="help"><a href="/auth/reset-password">Password dimenticata?</a></p>
+      <noscript>Abilita JavaScript per accedere.</noscript>
+    </section>
+    <footer><span>ACCESSO SU INVITO</span><a href="/">Torna al sito ↗</a></footer>
+  </main>
+</body>
+</html>

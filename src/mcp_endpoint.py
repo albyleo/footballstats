@@ -62,11 +62,11 @@ def _invalid(name):
     return None
 
 
-def resource_settings():
+def resource_settings(*,dashboard=False):
     """Public OAuth discovery must not depend on database logins or registered clients."""
     if os.getenv('FOOTBALL_STORAGE')!='supabase':
         return _invalid('FOOTBALL_STORAGE')
-    if os.getenv('FOOTBALL_PREMIUM_MODE','open')!='open':
+    if not dashboard and os.getenv('FOOTBALL_PREMIUM_MODE','open')!='open':
         return _invalid('FOOTBALL_PREMIUM_MODE')
     origin = _value('MCP_ORIGIN').rstrip('/').removesuffix('/mcp')
     issuer = _value('MCP_ISSUER').rstrip('/')
@@ -160,7 +160,7 @@ def auth_page(page,issuer):
 
 async def reset_password(request):
     # Recovery is handled directly by Supabase Auth. No DB connection or OAuth grant required.
-    resource = resource_settings()
+    resource = resource_settings(dashboard=True)
     if not valid_host(resource,request.headers):
         return Response(status_code=404,headers=NO_STORE)
     if request.url.path.endswith('/config'):
@@ -177,29 +177,40 @@ def jwks(issuer):
     return jwt.PyJWKClient(issuer+'/.well-known/jwks.json',lifespan=300,timeout=4)
 
 
-def authenticate(token,cfg):
+def verified_claims(token,issuer,audience,required):
+    """Same pinned keys, distinct audiences and required claims for web and OAuth."""
     import jwt
     try:
         header = jwt.get_unverified_header(token)
         if header.get('alg') not in ('ES256','RS256') or not isinstance(header.get('kid'),str):
             return None
         # Resolve only against the pinned issuer. Unknown key ids cannot trigger forced refreshes.
-        key = next((k for k in jwks(cfg.issuer).get_signing_keys() if k.key_id==header['kid']
+        key = next((k for k in jwks(issuer).get_signing_keys() if k.key_id==header['kid']
                     and k.algorithm_name==header['alg']),None)
         if key is None:
             return None
-        claims = jwt.decode(token,key.key,algorithms=[key.algorithm_name],issuer=cfg.issuer,
-                            audience=cfg.resource,options={'strict_aud':True,
-                            'require':['sub','exp','iat','iss','aud','client_id']})
-        client = claims['client_id']
-        if (claims.get('role')!='authenticated' or claims.get('is_anonymous') is not False
-                or claims.get('mycombo_read') is not True
-                or (cfg.clients is not None and client not in cfg.clients)):
+        claims = jwt.decode(token,key.key,algorithms=[key.algorithm_name],issuer=issuer,
+                            audience=audience,options={'strict_aud':True,
+                            'require':['sub','exp','iat','iss','aud',*required]})
+        if claims.get('role')!='authenticated' or claims.get('is_anonymous') is not False:
             return None
-        return UUID(claims['sub']),UUID(client)
+        return claims
     except jwt.PyJWKClientConnectionError:
         raise cloud_store.StorageUnavailable('OAuth unavailable') from None
     except (jwt.PyJWTError,ValueError,TypeError,AttributeError,OverflowError):
+        return None
+
+
+def authenticate(token,cfg):
+    claims = verified_claims(token,cfg.issuer,cfg.resource,['client_id'])
+    if not claims or claims.get('mycombo_read') is not True:
+        return None
+    try:
+        client = claims['client_id']
+        if cfg.clients is not None and client not in cfg.clients:
+            return None
+        return UUID(claims['sub']),UUID(client)
+    except (ValueError,TypeError,AttributeError):
         return None
 
 

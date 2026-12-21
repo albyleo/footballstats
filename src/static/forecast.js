@@ -269,7 +269,7 @@ async function load(query) {
   $('status').hidden = false;
   $('status').textContent = 'Caricamento delle previsioni…';
   try {
-    const response = await fetch('/api/premium/forecasting?'+query,{signal});
+    const response = await window.myComboFetch('/api/premium/forecasting?'+query,{signal});
     const data = await response.json();
     if (signal.aborted) return;
     if (!response.ok) throw new Error(data.error);

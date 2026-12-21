@@ -1,6 +1,6 @@
 # Premium Analytics — anteprima gratuita
 
-La pagina `/premium` offre analisi descrittive su dati già archiviati. Durante l'anteprima è accessibile a tutti: non sono attivi abbonamenti, pagamenti o autenticazione Premium.
+La pagina `/premium` offre analisi descrittive su dati già archiviati. L'anteprima gratuita richiede un [account abilitato alla dashboard](web-access.md). Non sono attivi abbonamenti o pagamenti.
 
 ## Funzioni
 
@@ -39,7 +39,7 @@ python -m pip install -r requirements-forecast.txt
 python scripts/build_forecast.py
 ```
 
-Il job `python scripts/build_forecast.py --publish --refresh-schedule` legge i risultati e la cache dei CSV su Supabase con il ruolo di importazione. Aggiorna il calendario dei dieci giorni successivi con il budget condiviso di football-data.org. In caso di indisponibilità riutilizza il calendario salvato. Con `--publish` da solo usa l'archivio già acquisito. I dati elaborati vengono pubblicati insieme in `football.dataset_state.metadata.forecast` dopo la verifica della revisione. Vercel richiede solo il ruolo di lettura.
+Il job `python scripts/build_forecast.py --publish --refresh-schedule` legge i risultati e la cache dei CSV su Supabase con il ruolo di importazione. Aggiorna il calendario dei dieci giorni successivi con il budget condiviso di football-data.org. In caso di indisponibilità riutilizza il calendario salvato. Con `--publish` da solo usa l'archivio già acquisito. I dati elaborati vengono pubblicati insieme in `football.dataset_state.metadata.forecast` dopo la verifica della revisione. Su Vercel il ruolo di lettura consulta i dati sportivi e il ruolo runtime verifica gli accessi.
 
 Ogni previsione usa la storia disponibile al calcolo, con almeno cinque gare per squadra e trenta nel campionato. Elo parte da 1500 per stagione con K 20 e 60 punti per il fattore campo. Dixon-Coles usa una verosimiglianza penalizzata e un peso temporale con emivita di 90 giorni. LightGBM viene addestrato sui gol di entrambe le squadre con obiettivo Poisson. I contributi TreeSHAP sono mostrati come variazioni moltiplicative sulla stima, e vanno interpretati come associazioni del modello.
 
@@ -83,4 +83,4 @@ L'endpoint di sola lettura `/api/premium/report` calcola le analisi dall'archivi
 
 I campi casa/trasferta e avversario sono salvati nelle osservazioni JSONB esistenti: l'importazione non richiede nuove colonne SQL. Dopo aver aggiornato il codice, eseguire l'importatore dei dati locali per aggiornare le osservazioni già presenti su Supabase.
 
-`FOOTBALL_PREMIUM_MODE=open` è il valore predefinito. Qualsiasi altro valore blocca l'endpoint Premium con HTTP 403. È un interruttore globale, non un sistema di autorizzazione per abbonati. Il rilascio a pagamento richiederà autenticazione, verifica server degli abbonamenti e gestione degli eventi di pagamento.
+`FOOTBALL_PREMIUM_MODE=open` è il valore predefinito e abilita le analisi per gli utenti autorizzati. Qualsiasi altro valore blocca l'endpoint Premium con HTTP 403 per gli utenti autenticati. Il rilascio a pagamento richiederà anche la verifica degli abbonamenti sul server e la gestione degli eventi di pagamento.

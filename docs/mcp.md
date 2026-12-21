@@ -4,7 +4,7 @@ Il server remoto usa la stessa app Starlette del sito. Accetta Streamable HTTP s
 
 ## Attivazione con ChatGPT
 
-Usa un client OAuth registrato manualmente. Il server espone i metadati pubblici anche prima del primo collegamento. Tutti gli strumenti richiedono un token valido e un permesso esplicito. La disponibilità dei server MCP personalizzati dipende dall'account ChatGPT e dalle regole del workspace.
+Usa un client OAuth registrato manualmente. Il server espone i metadati pubblici anche prima del primo collegamento. Tutti gli strumenti richiedono un token valido e un permesso esplicito. La disponibilità dei server MCP personalizzati dipende dall'account ChatGPT e dalle regole del workspace. Per [invitare un altro utente](web-access.md) scegli separatamente i permessi per il sito e per ciascun assistente.
 
 1. Prepara il database una sola volta con il comando `provision` descritto sotto. Se hai già applicato la migrazione 004, applica solo `supabase/migrations/202612190005_mcp_chatgpt.sql` se manca. La funzione `mcp_api.chatgpt_clients` restituisce soltanto identificativi pubblici e redirect dei client manuali attivi autorizzati per questa risorsa.
 2. In Supabase Auth conferma l'utente, il Site URL di produzione, OAuth Server e il percorso `/oauth/consent`. Mantieni disattivata la registrazione dinamica. In **Authentication → Hooks → Custom Access Token** verifica che sia attiva `mcp_api.access_token_hook`. Se è già attivo un hook diverso, integra la logica prima di sostituirlo. Usa una chiave di firma asimmetrica ES256 o RS256.
@@ -28,7 +28,7 @@ Vedi le guide OpenAI sulla [connessione a ChatGPT](https://developers.openai.com
 
 Per Claude.ai e Claude Desktop usa lo stesso URL HTTPS `/mcp`, gli stessi strumenti e lo stesso account MyCombo. Ciascun assistente ha un client OAuth e un consenso separati. La quota per utente è condivisa. Non serve una chiave API Anthropic. Questa procedura presuppone che ChatGPT funzioni già con `MCP_OAUTH_CLIENTS=chatgpt`.
 
-1. In **Supabase → Authentication → OAuth Server** crea un nuovo client manuale chiamato `Claude - MyCombo`. Imposta come unico redirect `https://claude.ai/api/mcp/auth_callback`. Per un client riservato lascia **Public Client** disattivato. Conserva ID e segreto in un gestore di password. Mantieni il client ChatGPT, l’hook e il percorso di consenso esistenti. Lascia disattivata la registrazione dinamica.
+1. In **Supabase → Authentication → OAuth Server** crea un nuovo client manuale chiamato `Claude - MyCombo`. Imposta come unico redirect `https://claude.ai/api/mcp/auth_callback`. Per un client riservato lascia **Public Client** disattivato e scegli **Token Endpoint Auth Method → client_secret_post** (credenziali nel corpo della richiesta). Conserva ID e segreto in un gestore di password. Mantieni il client ChatGPT, l’hook e il percorso di consenso esistenti. Lascia disattivata la registrazione dinamica.
 2. Nella radice del progetto esegui il comando seguente con il solo UUID del nuovo client. Se esistono più utenti confermati aggiungi `--user-id UUID_UTENTE`. Evita di inserire il segreto nella shell, nel repository e su Vercel.
 
 ```powershell
@@ -102,7 +102,7 @@ La password rimane nel file escluso da Git e Vercel. Il comando evita di cambiar
 1. In **Authentication → Users** crea l’utente personale con email confermata e password. Annota il suo UUID. Usa un account dedicato. La schermata di consenso usa il login con password e non gestisce flussi MFA interattivi.
 2. In **Authentication → URL Configuration** verifica che **Site URL** corrisponda al dominio HTTPS di produzione. La modifica influisce anche sugli altri flussi di accesso del progetto.
 3. In **Authentication → OAuth Server** abilita il server OAuth 2.1 e imposta **Authorization Path** a `/oauth/consent`. Lascia disattivata la registrazione dinamica. Usa una chiave di firma asimmetrica ES256 o RS256.
-4. Registra un client OAuth dedicato a Claude con redirect esatto `https://claude.ai/api/mcp/auth_callback`. Usa il flusso Authorization Code con PKCE S256. Conserva il Client ID e, se presente, il Client Secret per il connettore Claude. Il server MyCombo non usa il Client Secret.
+4. Registra un client OAuth dedicato a Claude con redirect esatto `https://claude.ai/api/mcp/auth_callback`. Usa il flusso Authorization Code con PKCE S256 e, per un client riservato, il metodo `client_secret_post`. Conserva il Client ID e, se presente, il Client Secret per il connettore Claude. Il server MyCombo non usa il Client Secret.
 5. In **Authentication → Hooks → Custom Access Token** seleziona la funzione Postgres `mcp_api.access_token_hook` e abilitala. Se esiste già un hook, integra la logica in quello esistente prima di cambiarlo. La funzione assegna il destinatario del token e il permesso di lettura alle sole coppie utente/client autorizzate.
 6. In **Project Settings → API Keys** copia la **Publishable key** con prefisso `sb_publishable_`. La pagina di consenso la usa per contattare direttamente Supabase Auth. Non usare chiavi segrete o di servizio.
 
@@ -177,6 +177,8 @@ Le metriche mancanti restano `null`. Un valore assente non dimostra l’assenza 
 Il ruolo `football_reader` legge l’archivio con transazioni di sola lettura. `mycombo_runtime` controlla il permesso e il budget a ogni POST autenticata, incluso il protocollo, senza accesso diretto allo schema sportivo. Il limite è di 30 richieste per utente per minuto UTC su tutte le istanze. Le risposte sono riutilizzabili per 60 secondi a parità di revisione, data UTC, strumento e filtri. La cache PostgreSQL ha 512 slot e non contiene token. Il controllo delle firme legge le chiavi pubbliche Supabase con cache locale di cinque minuti.
 
 ### Diagnosi del collegamento OAuth
+
+Se Claude restituisce un riferimento `ofid_…`, esegui `scripts/setup_mcp.py status`. Una richiesta approvata con consenso attivo e zero sessioni richiede di controllare lo scambio del codice presso Supabase. Nei log Auth cerca `POST /oauth/token` all’ora del tentativo. Se compare `invalid authentication method`, confronta il metodo richiesto con quello configurato per il client Claude. Per le credenziali inviate nel corpo della richiesta serve `client_secret_post`. Correggi solo quel client e riparti da **Connect**. Il riferimento di Claude serve all’assistenza e da solo non identifica l’errore. Consulta i [metodi di autenticazione di Supabase](https://supabase.com/docs/guides/auth/oauth-server/oauth-flows) e la [segnalazione sul connettore Claude](https://github.com/anthropics/claude-ai-mcp/issues/667).
 
 Se ChatGPT segnala che non riesce a rilevare OAuth, verifica sul dominio di produzione i passaggi seguenti, in ordine.
 

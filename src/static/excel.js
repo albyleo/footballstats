@@ -13,7 +13,7 @@ window.exportTable = async function(button, table, filename) {
       const value = cell.dataset.excel !== undefined ? JSON.parse(cell.dataset.excel) : clone.textContent;
       return notes[i] ? [value, cell.querySelector('small')?.textContent ?? null] : [value];
     }));
-    const response = await fetch('/api/export.xlsx', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(rows)});
+    const response = await window.myComboFetch('/api/export.xlsx', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(rows)});
     if (!response.ok) throw new Error('Esportazione non riuscita. Riprova.');
     const url = URL.createObjectURL(await response.blob());
     const link = document.createElement('a'); link.href = url;

@@ -29,3 +29,7 @@ th.next-opponent,td.next-opponent{width:145px;min-width:120px;max-width:145px;wh
 .teams-table .next-lineup a:hover{text-decoration:underline}
 .teams-table .league-column{width:135px;min-width:115px;max-width:150px;text-align:left;white-space:normal;border-left:1px solid var(--line)}
 @media(max-width:720px){.teams-table th,.teams-table td{padding:12px 10px}.teams-table th:first-child,.teams-table td:first-child{min-width:130px;max-width:160px;padding-left:14px}}
+.app-header,.app-header nav{flex-wrap:wrap;row-gap:10px}
+.app-header nav .web-signout{border:1px solid var(--line);font:inherit;background:transparent;color:var(--text);padding:6px 11px;cursor:pointer}
+.app-header nav .web-signout:hover,.app-header nav .web-signout:focus-visible{color:var(--lime);border-color:var(--lime)}
+@media(max-width:720px){.app-header nav{margin-left:0;gap:8px 14px}.app-header nav .web-signout{padding:5px 8px}}

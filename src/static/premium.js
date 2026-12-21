@@ -70,7 +70,7 @@ async function refresh(reset=''){
   const mine=++generation;pending?.abort();pending=new AbortController();
   $('status').textContent='Calcolo delle analisi…';$('export').disabled=true;$('content').hidden=true;
   const params=new URLSearchParams();for(const id of fields)params.set(id,$(id).value);
-  try{const response=await fetch('/api/premium/report?'+params,{signal:pending.signal,cache:'no-cache'});if(!response.ok){const message=await response.json();throw new Error(message.error||'Analisi non disponibili.');}const result=await response.json();if(mine!==generation)return;data=result;render();}
+  try{const response=await window.myComboFetch('/api/premium/report?'+params,{signal:pending.signal,cache:'no-cache'});if(!response.ok){const message=await response.json();throw new Error(message.error||'Analisi non disponibili.');}const result=await response.json();if(mine!==generation)return;data=result;render();}
   catch(error){if(mine===generation&&error.name!=='AbortError'){$('status').textContent=error.message||'Archivio non disponibile. Riprova.';data=null;}}
 }
 for(const id of fields){$(id).addEventListener(id==='threshold'?'input':'change',()=>{clearTimeout(timer);timer=setTimeout(()=>refresh(id),id==='threshold'?400:0);});}

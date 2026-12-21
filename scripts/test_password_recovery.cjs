@@ -50,7 +50,15 @@ test('homepage preserves regular anchors and forwards only recovery access token
   assert.deepEqual(landing('#azienda'),[]);
   assert.deepEqual(landing('#access_token=login&type=signup'),[]);
   assert.deepEqual(landing(recovery+'&next=https://other.example'),['/',route+'#type=recovery&access_token=sample']);
+  assert.deepEqual(landing('#type=invite&access_token=sample&refresh_token=discard'),['/',route+'#type=invite&access_token=sample']);
   assert.deepEqual(landing('#error=access_denied&error_code=otp_expired'),['/',route+'#error_code=otp_expired']);
+});
+
+test('invite recipients can choose a private password for their own account',async()=>{
+  const {elements:e}=await page('#type=invite&access_token=sample',[[200,{email:'guest@example.com'}]]);
+  assert.match(e.heading.textContent,/Benvenuto/);
+  assert.equal(e.account.value,'guest@example.com');
+  assert.equal(e.update.hidden,false);
 });
 
 test('a verified session can submit matching passwords only to Supabase',async()=>{

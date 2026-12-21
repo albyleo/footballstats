@@ -83,14 +83,15 @@
     // Only close this recovery session, never other connected clients.
     void auth('/logout?scope=local','POST').catch(() => {});
     clearSession();
-    show('Password aggiornata', 'Torna a ChatGPT e seleziona Connetti su MyCombo. Accedi con la nuova password e autorizza la lettura.');
+    show('Password aggiornata', 'Accedi a MyCombo con la nuova password. Per usare un assistente, seleziona Connetti anche nella sua app.');
   });
 
   async function start() {
     const fragment = new URLSearchParams(location.hash.slice(1));
     const hasCallback = Boolean(location.hash || location.search);
     history.replaceState(null,'',location.pathname);
-    if (fragment.get('type') === 'recovery' && !fragment.has('error') && !fragment.has('error_code')) {
+    const type = fragment.get('type');
+    if (['recovery','invite'].includes(type) && !fragment.has('error') && !fragment.has('error_code')) {
       token = fragment.get('access_token');
     }
     const response = await fetch('/auth/reset-password/config',options);
@@ -106,7 +107,8 @@
     const account = await user.json();
     if (!account.email || account.is_anonymous) return expired();
     el('account').value = account.email;
-    show('Scegli la nuova password', 'Prima di continuare, verifica che l’indirizzo email sia il tuo.',update);
+    show(type==='invite' ? 'Benvenuto su MyCombo' : 'Scegli la nuova password',
+         'Verifica che l’indirizzo email sia il tuo e scegli una password.',update);
   }
 
   window.addEventListener('pagehide',clearSession);

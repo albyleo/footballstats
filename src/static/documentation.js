@@ -27,16 +27,16 @@ async function loadAudit() {
   $('half-summary').textContent='Caricamento controlli…';$('half-table').replaceChildren();
   $('export-audit').disabled=true;
   try {
-    const response=await fetch('/api/providers/report?kind=teams&metric=first-half-goals&league='+encodeURIComponent(league),{cache:'no-cache'});
-    if(!response.ok)throw new Error();
+    const response=await window.myComboFetch('/api/providers/report?kind=teams&metric=first-half-goals&league='+encodeURIComponent(league),{cache:'no-cache'});
+    if(response.status===401)return; if(!response.ok)throw new Error();
     const data=await response.json();if(mine!==auditGeneration)return;
     report=data;renderAudit();
   }catch{if(mine===auditGeneration)$('half-summary').textContent='Controlli non disponibili. Ricarica la pagina per riprovare.';}
 }
 async function load() {
   try {
-    const response=await fetch('/api/providers/report?kind=teams&metric=first-half-goals',{cache:'no-cache'});
-    if(!response.ok)throw new Error();const data=await response.json();report=data;
+    const response=await window.myComboFetch('/api/providers/report?kind=teams&metric=first-half-goals',{cache:'no-cache'});
+    if(response.status===401)return; if(!response.ok)throw new Error();const data=await response.json();report=data;
     $('docs-status').textContent=`${data.fixtures} partite distinte · ${data.total_teams} squadre · ${data.total_players} giocatori con minuti nell’archivio.`;
     for(const entry of data.catalog) {
       const card=document.createElement('article');card.className='coverage-card';

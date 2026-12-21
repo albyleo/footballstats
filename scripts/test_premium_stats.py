@@ -8,7 +8,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
 import premium_stats as stats
 import webapp
 from report_cache import ReportCache
-from starlette.testclient import TestClient
+from dashboard_test_client import dashboard_client
 
 
 def snapshot():
@@ -45,7 +45,7 @@ class PremiumTests(unittest.TestCase):
               patch.object(webapp.cloud_store.SNAPSHOTS, 'get', return_value=saved),
               patch.object(webapp, 'PREMIUM_CACHE', ReportCache()),
               patch('urllib.request.urlopen', side_effect=AssertionError('No feed downloads')),
-              patch.dict('os.environ', {'FOOTBALL_PREMIUM_MODE':'open'}), TestClient(webapp.app) as client):
+              patch.dict('os.environ', {'FOOTBALL_PREMIUM_MODE':'open'}), dashboard_client(webapp.app) as client):
             response = client.get('/api/premium/report?last_n=5&venue=away&metric=goals')
             self.assertEqual(response.status_code, 200)
             report = response.json()
@@ -67,7 +67,7 @@ class PremiumTests(unittest.TestCase):
               patch.object(webapp, 'REPORT_CACHE', ReportCache()),
               patch.object(webapp, 'PREMIUM_CACHE', ReportCache()),
               patch('urllib.request.urlopen', side_effect=AssertionError('No feed downloads')),
-              patch.dict('os.environ', {'FOOTBALL_PREMIUM_MODE':'open'}), TestClient(webapp.app) as client):
+              patch.dict('os.environ', {'FOOTBALL_PREMIUM_MODE':'open'}), dashboard_client(webapp.app) as client):
             for kind in ('teams', 'players'):
                 params = dict(kind=kind, metric='shots-on-target', last_n=5)
                 rows = client.get('/api/providers/report', params=params).json()['rows']
@@ -162,7 +162,7 @@ class PremiumTests(unittest.TestCase):
               patch.object(webapp.cloud_store.SNAPSHOTS,'get',return_value={**snapshot(),'revision':999}),
               patch.object(webapp,'PREMIUM_CACHE',ReportCache()),
               patch('urllib.request.urlopen',side_effect=AssertionError('No downloads')),
-              patch.dict('os.environ',{'FOOTBALL_PREMIUM_MODE':'open'}),TestClient(webapp.app) as client):
+              patch.dict('os.environ',{'FOOTBALL_PREMIUM_MODE':'open'}),dashboard_client(webapp.app) as client):
             self.assertEqual(client.get('/premium').status_code,200)
             response=client.get('/api/premium/report')
             self.assertEqual(response.status_code,200)

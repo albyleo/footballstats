@@ -17,6 +17,7 @@ ENV = ROOT/'.env.mcp'
 MIGRATION = ROOT/'supabase/migrations/202612190004_mcp.sql'
 CHATGPT_MIGRATION = ROOT/'supabase/migrations/202612190005_mcp_chatgpt.sql'
 CLAUDE_MIGRATION = ROOT/'supabase/migrations/202612210006_mcp_claude.sql'
+WEB_MIGRATION = ROOT/'supabase/migrations/202612210007_dashboard.sql'
 CLAUDE_CALLBACK = 'https://claude.ai/api/mcp/auth_callback'
 
 
@@ -50,7 +51,7 @@ def provision(conn, origin):
     created = False
     try:
         with conn.transaction():
-            for path in (MIGRATION, CHATGPT_MIGRATION, CLAUDE_MIGRATION):
+            for path in (MIGRATION, CHATGPT_MIGRATION, CLAUDE_MIGRATION, WEB_MIGRATION):
                 install_migration(conn,path)
             conn.execute(sql.SQL('alter role mycombo_runtime password {}').format(sql.Literal(password)))
             with ENV.open('x',encoding='utf-8') as file:
@@ -119,10 +120,14 @@ def connection_status(conn,resource,*,claude=False):
         SELECT g.client_id,g.user_id FROM mcp_api.grants g
         JOIN {registry}
         WHERE g.resource=%s
+    ), latest AS (
+        SELECT CASE WHEN status::text='pending' AND expires_at<=now() THEN 'expired'
+                    ELSE status::text END AS state, expires_at, user_id IS NOT NULL AS signed_in
+        FROM auth.oauth_authorizations
+        WHERE client_id IN (SELECT client_id FROM allowed) AND resource=%s
+        ORDER BY created_at DESC LIMIT 1
     )
-    SELECT (SELECT status::text FROM auth.oauth_authorizations
-            WHERE client_id IN (SELECT client_id FROM allowed) AND resource=%s
-            ORDER BY created_at DESC LIMIT 1),
+    SELECT (SELECT state FROM latest), (SELECT expires_at FROM latest), (SELECT signed_in FROM latest),
            (SELECT count(*) FROM auth.oauth_consents c JOIN allowed a USING(client_id,user_id)
             WHERE c.revoked_at IS NULL),
            (SELECT count(*) FROM auth.sessions s JOIN allowed a
@@ -130,20 +135,92 @@ def connection_status(conn,resource,*,claude=False):
             WHERE s.not_after IS NULL OR s.not_after>now()),
            (SELECT max(minute_start) FROM mcp_api.usage
             WHERE user_id IN (SELECT user_id FROM allowed))''',params+[resource,resource]).fetchone()
-    request,consents,sessions,last = row
-    print('%s | Ultima richiesta OAuth: %s | Consensi attivi: %s | Sessioni registrate: %s' %
+    request,expires,signed_in,consents,sessions,last = row
+    print('%s | Ultima richiesta OAuth in archivio: %s | Consensi attivi: %s | Sessioni registrate: %s' %
           (name,request or 'assente',consents,sessions))
     print('Ultima richiesta MCP accettata per gli utenti abilitati (tutti i client):',
           last.isoformat() if last else 'nessuna')
-    if not consents or not sessions:
+    if request=='pending':
+        step = 'decisione sul consenso' if signed_in else 'accesso MyCombo'
+        print('Richiesta in attesa di %s. Scadenza %s.' % (step,expires.isoformat()))
+        if signed_in and not consents:
+            print('Se hai confermato, verifica lo stato HTTP di POST /consent nei log Auth di Supabase.')
+    elif consents and not sessions:
+        print('Consenso presente senza sessione attiva. Controlla lo scambio del codice OAuth in '+name+'.')
+    elif not consents:
         print('Apri MyCombo in '+name+', avvia Connetti e completa Autorizza la lettura nella nuova pagina.')
+    elif request=='expired':
+        print('Richiesta di collegamento scaduta. Il consenso e la sessione risultano ancora presenti.')
     elif not last:
         print('Prova MyCombo in una nuova chat. Se non funziona, verifica il token hook e i log di /mcp.')
 
 
+def claude_status(conn,resource):
+    """Report registration separately from consent. Never select client credentials."""
+    methods = []
+    if has_assistant_registry(conn):
+        rows = conn.execute('''SELECT c.token_endpoint_auth_method
+            FROM mcp_api.assistant_clients(%s) r JOIN auth.oauth_clients c ON c.id=r.client_id
+            WHERE r.callback=%s''',[resource,CLAUDE_CALLBACK]).fetchall()
+        methods = [row[0] for row in rows]
+    print('Client Claude autorizzati nel registro:',len(methods))
+    if not methods:
+        return
+    print('Metodo OAuth Claude:',', '.join(sorted(set(methods))))
+    if 'client_secret_basic' in methods:
+        print('Se il consenso riesce senza creare una sessione, verifica client_secret_post '
+              'per il solo client riservato Claude in Supabase e riprova Connect.')
+    if os.getenv('MCP_OAUTH_CLIENTS')=='chatgpt':
+        print('Claude escluso localmente. Controlla MCP_OAUTH_CLIENTS anche in Vercel.')
+    connection_status(conn,resource,claude=True)
+
+
+def web_access(conn,action,user_id):
+    """Only web-init may infer an identity: the sole existing authorized owner."""
+    origin = os.environ.get('MCP_ORIGIN','')
+    if not re.fullmatch(r'https://[a-z0-9.-]+',origin):
+        raise ValueError('Controlla MCP_ORIGIN.')
+    if action not in ('web-init','web-grant','web-revoke','web-status'):
+        raise ValueError('Azione non valida.')
+    if action in ('web-grant','web-revoke') and not user_id:
+        raise ValueError('Specifica --user-id con lo UUID Supabase.')
+    with conn.transaction():
+        if action=='web-status':
+            conn.execute('SET TRANSACTION READ ONLY')
+        present = conn.execute("SELECT to_regclass('mcp_api.web_members') IS NOT NULL").fetchone()[0]
+        if action=='web-init':
+            if not present:
+                install_migration(conn,WEB_MIGRATION)
+            if not user_id:
+                users = conn.execute('''SELECT DISTINCT user_id FROM mcp_api.grants
+                                        WHERE resource=%s LIMIT 2''',[origin+'/mcp']).fetchall()
+                if len(users)!=1:
+                    raise ValueError('Specifica --user-id per il primo utente abilitato alla dashboard.')
+                user_id = users[0][0]
+        elif not present:
+            raise ValueError('Esegui prima web-init.')
+        if action=='web-status':
+            counts = conn.execute('''SELECT count(*),
+                (SELECT count(*) FROM mcp_api.web_sessions w
+                  WHERE w.expires_at>now() AND mcp_api.web_active(w.user_id,w.session_id))
+                FROM mcp_api.web_members''').fetchone()
+            print('Utenti web abilitati: %s | Sessioni web attive: %s' % counts)
+        elif action=='web-revoke':
+            count = conn.execute('DELETE FROM mcp_api.web_members WHERE user_id=%s',[user_id]).rowcount
+            print('Permessi web revocati:',count)
+        else:
+            if not conn.execute('''SELECT 1 FROM auth.users WHERE id=%s AND email_confirmed_at IS NOT NULL
+                    AND deleted_at IS NULL AND is_anonymous IS FALSE
+                    AND (banned_until IS NULL OR banned_until<=now())''',[user_id]).fetchone():
+                raise ValueError('Utente assente, sospeso o con email non confermata.')
+            conn.execute('INSERT INTO mcp_api.web_members(user_id) VALUES (%s) ON CONFLICT DO NOTHING',[user_id])
+            print('Accesso web abilitato. Permessi MCP invariati.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['provision','grant','chatgpt','claude','revoke','status'])
+    parser.add_argument('action',choices=['provision','grant','chatgpt','claude','revoke','status',
+                                           'web-init','web-grant','web-revoke','web-status'])
     parser.add_argument('--origin')
     parser.add_argument('--user-id',type=UUID)
     parser.add_argument('--client-id',type=UUID)
@@ -151,6 +228,8 @@ def main():
     load_config()
     load_local_storage_config()
     with connect('FOOTBALL_ADMIN_DATABASE_URL') as conn:
+        if args.action.startswith('web-'):
+            return web_access(conn,args.action,args.user_id)
         if args.action=='provision':
             return provision(conn,args.origin or '')
         if args.action=='status':
@@ -165,15 +244,7 @@ def main():
             print('Publishable key locale:', 'presente' if os.getenv('MCP_PUBLISHABLE_KEY','').startswith('sb_publishable_') else 'assente')
             if row[3]:
                 connection_status(conn,resource)
-            claude = 0
-            if has_assistant_registry(conn):
-                claude = conn.execute('SELECT count(*) FROM mcp_api.assistant_clients(%s) WHERE callback=%s',
-                                      [resource,CLAUDE_CALLBACK]).fetchone()[0]
-            print('Client Claude autorizzati nel registro:',claude)
-            if claude:
-                if os.getenv('MCP_OAUTH_CLIENTS')=='chatgpt':
-                    print('Claude escluso localmente. Controlla MCP_OAUTH_CLIENTS anche in Vercel.')
-                connection_status(conn,resource,claude=True)
+            claude_status(conn,resource)
             return
         if args.action in ('chatgpt','claude'):
             return grant_assistant(conn,args.client_id,args.user_id,assistant=args.action)

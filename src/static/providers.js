@@ -200,7 +200,7 @@ async function refresh() {
   for(const id of ['count-rows','count-matches','count-latest','count-seasons']) $(id).textContent='—';
   $('data-warnings').hidden=true; $('dates').textContent='';
   try {
-    const response=await fetch('/api/providers/report?'+params,{cache:'no-cache',signal:controller.signal});
+    const response=await window.myComboFetch('/api/providers/report?'+params,{cache:'no-cache',signal:controller.signal});
     const data=await response.json(); if(mine!==generation)return;
     if(!response.ok)throw new Error(data.error||'Archivio non disponibile');
     for(const option of $('metric').options) {

@@ -11,7 +11,7 @@ import cloud_store
 import provider_stats
 import webapp
 from report_cache import ReportCache
-from starlette.testclient import TestClient
+from dashboard_test_client import dashboard_client
 from supabase_data import local_snapshot, counts
 
 
@@ -74,12 +74,12 @@ class CloudTests(unittest.TestCase):
              patch.object(webapp, 'REPORT_CACHE', ReportCache()),
              patch.object(cloud_store.SNAPSHOTS, 'get', return_value=snapshot) as read,
              patch.object(provider_stats, 'dataset', side_effect=AssertionError('Local fallback')),
-             TestClient(webapp.app) as client):
+             dashboard_client(webapp.app) as client):
             self.assertEqual(client.get('/api/providers/report').json()['fixtures'], 0)
             read.side_effect = cloud_store.StorageUnavailable('Database non disponibile')
             failed = client.get('/api/providers/report')
             self.assertEqual(failed.status_code, 503)
-            self.assertEqual(failed.headers['cache-control'], 'no-store')
+            self.assertEqual(failed.headers['cache-control'], 'private, no-store')
 
 
 if __name__ == '__main__':

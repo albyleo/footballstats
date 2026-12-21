@@ -7,7 +7,7 @@ from zipfile import ZipFile
 from xml.etree import ElementTree as ET
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from excel_export import workbook
-from starlette.testclient import TestClient
+from dashboard_test_client import dashboard_client
 from webapp import app
 
 
@@ -27,7 +27,7 @@ class ExcelTests(unittest.TestCase):
         self.assertEqual(root.findall('.//s:f', ns), [])
 
     def test_all_rows_and_download_response(self):
-        with TestClient(app) as client:
+        with dashboard_client(app) as client:
             response = client.post('/api/export.xlsx', json=[['Gol']] + [[n] for n in range(65)])
             self.assertEqual(response.status_code, 200)
             self.assertIn('spreadsheetml.sheet', response.headers['content-type'])

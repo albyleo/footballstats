@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch, Mock
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
-from starlette.testclient import TestClient
+from dashboard_test_client import dashboard_client
 
 import csv_stats
 import forecasting
@@ -69,7 +69,7 @@ class ForecastTests(unittest.TestCase):
     def test_api_uses_saved_forecast_and_premium_gate(self):
         state = sample_report()
         state['forecast']['leagues'][0]['fixtures'][0].update(date='2099-12-31',kickoff=None)
-        with (TestClient(webapp.app) as client, patch.dict(os.environ,FOOTBALL_STORAGE='supabase',FOOTBALL_PREMIUM_MODE='open'),
+        with (dashboard_client(webapp.app) as client, patch.dict(os.environ,FOOTBALL_STORAGE='supabase',FOOTBALL_PREMIUM_MODE='open'),
               patch.object(webapp.cloud_store.FORECASTS,'get',return_value=state),
               patch('urllib.request.urlopen',side_effect=AssertionError('Network access'))):
             route = '/api/premium/forecasting'

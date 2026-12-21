@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import provider_stats
 import report_cache
 from report_cache import ReportCache
-from starlette.testclient import TestClient
+from dashboard_test_client import dashboard_client
 import webapp
 
 
@@ -24,7 +24,7 @@ class CacheTests(unittest.TestCase):
               patch.object(provider_stats, 'input_revision', return_value='public-label-test'),
               patch.object(provider_stats, 'report', return_value=payload),
               patch.object(webapp, 'REPORT_CACHE', ReportCache()),
-              TestClient(webapp.app) as client):
+              dashboard_client(webapp.app) as client):
             response = client.get('/api/providers/report')
         self.assertEqual(response.status_code, 200)
         self.assertNotIn('understat', response.text.lower())
@@ -42,7 +42,7 @@ class CacheTests(unittest.TestCase):
         private_detail = 'internal-reader-password /private/workspace/config'
         with (patch.object(webapp.cloud_store, 'enabled', return_value=False),
               patch.object(provider_stats, 'input_revision', side_effect=ValueError(private_detail)),
-              TestClient(webapp.app) as client):
+              dashboard_client(webapp.app) as client):
             response = client.get('/api/providers/report')
         self.assertEqual(response.status_code, 400)
         self.assertNotIn(private_detail, response.text)
@@ -104,7 +104,7 @@ class CacheTests(unittest.TestCase):
              patch.object(provider_stats, "input_revision", return_value="v1") as revision, \
              patch("socket.create_connection", side_effect=AssertionError("Unexpected outbound connection")), \
              patch("urllib.request.urlopen", side_effect=AssertionError("Unexpected feed call")), \
-             TestClient(webapp.app) as client:
+             dashboard_client(webapp.app) as client:
             url = "/api/providers/report?kind=teams&metric=first-half-goals"
             first = client.get(url)
             self.assertEqual(first.status_code, 200)

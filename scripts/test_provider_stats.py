@@ -7,7 +7,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import provider_stats as stats
-from starlette.testclient import TestClient
+from dashboard_test_client import dashboard_client
 from webapp import app
 
 
@@ -73,7 +73,7 @@ class StatsTests(unittest.TestCase):
             self.assertIsNone(stats.report(metric="assists")["rows"][0]["total"])
 
     def test_routes_and_empty_archive(self):
-        with patch.object(stats, "dataset", return_value=([], [], [])), TestClient(app) as client:
+        with patch.object(stats, "dataset", return_value=([], [], [])), dashboard_client(app) as client:
             self.assertEqual(client.get("/providers").status_code, 200)
             result = client.get("/api/providers/report?kind=teams&metric=first-half-goals")
             self.assertEqual(result.status_code, 200)

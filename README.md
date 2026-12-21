@@ -1,6 +1,6 @@
 # MyCombo srl — Football Analytics
 
-Dashboard descrittiva per squadre e giocatori, con archivio locale o PostgreSQL/Supabase. Backend Python con Starlette e Uvicorn; frontend HTML/CSS/JavaScript e GSAP/ScrollTrigger serviti dal progetto.
+Dashboard descrittiva per squadre e giocatori con [accesso su invito](docs/web-access.md) tramite Supabase Auth e PostgreSQL. Backend Python con Starlette e Uvicorn. Frontend HTML/CSS/JavaScript e GSAP/ScrollTrigger serviti dal progetto.
 
 ```powershell
 py -m venv .venv
@@ -16,7 +16,7 @@ python3 -m venv .venv
 .venv/bin/python src/webapp.py --port 8078
 ```
 
-Una nuova installazione parte senza dati reali: JSON/CSV scaricati, database e credenziali non sono inclusi nel repository. Consultare l'archivio locale non richiede token e non avvia download. Usare un ambiente virtuale dedicato.
+Una nuova installazione parte senza dati reali o credenziali. Per aprire la dashboard anche in locale configura Supabase e abilita l'utente seguendo la [guida agli accessi](docs/web-access.md). Gli script di analisi possono leggere file locali. Consultare i report non avvia download dai fornitori.
 
 ## Funzionalità
 
