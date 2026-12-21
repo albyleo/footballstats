@@ -11,10 +11,10 @@ def verify(origin):
     ok = True
     for path in ('/api/providers/report', '/api/premium/report', '/api/premium/forecasting',
                  '/api/export.xlsx', '/mcp', '/providers', '/premium', '/premium/forecasting',
-                 '/auth/web/members', '/auth/web/me', '/admin'):
+                 '/auth/web/members', '/auth/web/me', '/admin','/ai','/api/ai/options','/api/ai/ask'):
         conn = HTTPSConnection(urlsplit(origin).hostname, timeout=15)
         try:
-            post = path in ('/api/export.xlsx', '/mcp')
+            post = path in ('/api/export.xlsx', '/mcp','/api/ai/ask')
             conn.request('POST' if post else 'GET', path, body=b'{}' if post else None,
                          headers={'Origin': origin, 'Content-Type': 'application/json'})
             response = conn.getresponse()

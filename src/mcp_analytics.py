@@ -309,12 +309,17 @@ _lock = Lock()
 _current = None
 
 
-def read(name, args, snapshot):
+def archive_for(snapshot):
+    """Share the read-only, revision-bound index between MCP and the web assistant."""
     global _current
     with _lock:
         if _current is None or _current.revision != snapshot['revision']:
             _current = Archive(snapshot)
-        archive = _current
+        return _current
+
+
+def read(name, args, snapshot):
+    archive = archive_for(snapshot)
     now = datetime.now(timezone.utc)
     result = archive.query(name,args,now)
     return public_report(dict(source='MyCombo',tool=name,revision=archive.revision,

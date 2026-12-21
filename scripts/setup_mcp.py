@@ -19,6 +19,7 @@ CHATGPT_MIGRATION = ROOT/'supabase/migrations/202612190005_mcp_chatgpt.sql'
 CLAUDE_MIGRATION = ROOT/'supabase/migrations/202612210006_mcp_claude.sql'
 WEB_MIGRATION = ROOT/'supabase/migrations/202612210007_dashboard.sql'
 MEMBERS_MIGRATION = ROOT/'supabase/migrations/202612220008_members.sql'
+AI_MIGRATION = ROOT/'supabase/migrations/202612220009_assistant.sql'
 CLAUDE_CALLBACK = 'https://claude.ai/api/mcp/auth_callback'
 
 
@@ -52,7 +53,7 @@ def provision(conn, origin):
     created = False
     try:
         with conn.transaction():
-            for path in (MIGRATION, CHATGPT_MIGRATION, CLAUDE_MIGRATION, WEB_MIGRATION, MEMBERS_MIGRATION):
+            for path in (MIGRATION, CHATGPT_MIGRATION, CLAUDE_MIGRATION, WEB_MIGRATION, MEMBERS_MIGRATION, AI_MIGRATION):
                 install_migration(conn,path)
             conn.execute(sql.SQL('alter role mycombo_runtime password {}').format(sql.Literal(password)))
             with ENV.open('x',encoding='utf-8') as file:
@@ -239,7 +240,7 @@ def web_access(conn,action,user_id):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['provision','grant','chatgpt','claude','revoke','status',
+    parser.add_argument('action',choices=['provision','grant','chatgpt','claude','revoke','status','ai-init',
                                            'web-init','web-grant','web-revoke','web-status','web-admin-init'])
     parser.add_argument('--origin')
     parser.add_argument('--user-id',type=UUID)
@@ -248,6 +249,11 @@ def main():
     load_config()
     load_local_storage_config()
     with connect('FOOTBALL_ADMIN_DATABASE_URL') as conn:
+        if args.action=='ai-init':
+            with conn.transaction():
+                install_migration(conn,AI_MIGRATION)
+            print('Budget e cache AI configurati. Nessuna chiamata a Cloudflare.')
+            return
         if args.action.startswith('web-'):
             return web_access(conn,args.action,args.user_id)
         if args.action=='provision':

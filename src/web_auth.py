@@ -120,8 +120,8 @@ async def providers(request):
     ctx = site(request)
     if not ctx:
         return error(503)
-    enabled = await run_in_threadpool(web_social.enabled,ctx[0].issuer)
-    return JSONResponse({'providers':enabled},headers=PRIVATE)
+    options = await run_in_threadpool(web_social.login_options,ctx[0].issuer)
+    return JSONResponse(options,headers=PRIVATE)
 
 
 async def social_start(request):

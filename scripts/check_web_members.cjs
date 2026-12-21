@@ -25,6 +25,7 @@ async function main(){
   const migration = file=>db.exec(fs.readFileSync('supabase/migrations/'+file+'.sql','utf8'));
   await migration('202612210007_dashboard');
   for(let n=0;n<2;n++)await migration('202612220008_members');
+  for(let n=0;n<2;n++)await migration('202612220009_assistant');
   await db.query("insert into auth.users values($1,'owner@example.test',now(),null,false,null),($2,$3,now(),null,false,null)",[owner,uid,email]);
   await db.query("insert into auth.sessions values($1,$2,null,null,'aal1'),($3,$4,null,null,'aal1')",[sid,uid,oid,owner]);
   await db.query("insert into auth.identities values($1,'google',$2,jsonb_build_object('email_verified',false))",[uid,email]);
@@ -46,9 +47,30 @@ async function main(){
   assert.equal(await call('page'),200);
   assert.equal(await call('admin'),403);
   assert.equal(await call('premium'),403);
+  const reserve=(model,key='c',hash=memberHash)=>scalar('select mcp_api.ai_reserve($1,$2,$3)',[hash,model,key.repeat(64)]);
+  const finish=(id,hash=memberHash)=>scalar("select mcp_api.ai_finish($1,$2,'test')",[hash,id]);
+  assert.equal((await reserve('glm')).state,'denied');
+  await assert.rejects(db.query('select * from mcp_api.ai_requests'),/permission denied/);
   assert.equal(await call('premium_page'),403);
   assert.equal((await manage('update',[email],true)).changed,1);
   assert.equal(await call('premium_page'),200);
+  assert.equal((await reserve('other')).state,'invalid');
+  const first=await reserve('qwen');
+  assert.equal(first.remaining,4);
+  assert.equal(first.budget,8780);
+  assert.equal((await reserve('glm')).state,'busy');
+  assert.equal(await finish(first.ticket,ownerHash),false);
+  assert.equal(await finish(first.ticket),true);
+  assert.equal((await reserve('qwen')).state,'cached');
+  assert.equal((await reserve('qwen','c',ownerHash)).state,'reserved');
+  for (const key of ['0','1','2','3']) assert.equal(await finish((await reserve('glm',key)).ticket),true);
+  assert.equal((await reserve('qwen','f')).state,'limit');
+  assert.equal((await reserve('glm','3')).state,'cached');
+  await db.exec("reset role; update mcp_api.ai_requests set utc_day=utc_day-1; set role mycombo_runtime");
+  assert.equal((await reserve('status')).remaining,5);
+  await db.exec("reset role; insert into mcp_api.ai_requests(utc_day,model,units,cache_key) select (now() at time zone 'UTC')::date,'qwen',220,repeat('e',64) from generate_series(1,40); set role mycombo_runtime");
+  assert.equal((await reserve('qwen','a')).state,'limit');
+  assert.equal((await reserve('glm','a')).budget,160);
   await db.exec("reset role; update mcp_api.web_sessions set expires_at=now()+interval '1 minute',absolute_end=now()+interval '2 days' where absolute_end is not null; set role mycombo_runtime");
   assert.equal(await call('premium'),200);
   assert.equal((await manage('list')).members[1].reports,1);
@@ -70,6 +92,6 @@ async function main(){
   await db.exec("reset role; update mcp_api.web_members set valid_until='2001-01-01' where not is_admin; set role mycombo_runtime");
   assert.equal(await call('page'),401);
   assert.equal(await login('apple'),false);
-  console.log('PASS migration, grants, invites, Google/Apple, expiry, suspension and renewal');
+  console.log('PASS migration, grants, invites, login, renewal, AI budgets and private cache');
 }
 main().catch(e=>{ console.error(e.message,e.where);process.exitCode=1; }).finally(()=>db.close());

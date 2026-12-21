@@ -8,15 +8,15 @@
   <title>Accedi all’archivio | MyCombo srl</title>
   <link rel="icon" href="/static/owl-logo.svg">
   <link rel="stylesheet" href="/static/mcp-consent.css?v=2">
-  <link rel="stylesheet" href="/static/web-login.css?v=2">
-  <script defer src="/static/web-login.js?v=2"></script>
+  <link rel="stylesheet" href="/static/web-login.css?v=3">
+  <script defer src="/static/web-login.js?v=3"></script>
 </head>
 <body>
   <main>
     <header><a href="/"><img src="/static/owl-logo.svg" alt="" width="44" height="44">MyCombo srl</a></header>
     <section aria-labelledby="heading">
       <p class="label">FOOTBALL INTELLIGENCE</p>
-      <h1 id="heading">Accedi all’archivio<span>.</span></h1>
+      <h1 id="heading"><b id="mode-title">Accedi all’archivio</b><span>.</span></h1>
       <p>Usa l’indirizzo email con cui hai ricevuto l’invito.</p>
       <label class="remember"><input id="remember" type="checkbox"> Resta connesso su questo dispositivo</label>
       <p id="feedback" class="notice" role="alert" hidden></p>
@@ -38,9 +38,11 @@
       <form id="login" method="post">
         <label>Email <input id="email" type="email" autocomplete="username" required></label>
         <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
-        <button id="submit" disabled>Accedi <span aria-hidden="true">→</span></button>
+        <label id="confirm-wrap" hidden>Conferma password <input id="confirm" type="password" autocomplete="new-password" disabled></label>
+        <button id="submit" disabled><b id="submit-text">Accedi</b> <span aria-hidden="true">→</span></button>
       </form>
-      <p class="help"><a href="/auth/reset-password">Password dimenticata?</a></p>
+      <button type="button" class="switch" id="register" hidden>Prima volta? Registrati con email</button>
+      <p id="recovery" class="help"><a href="/auth/reset-password">Password dimenticata?</a></p>
       <noscript>Abilita JavaScript per accedere.</noscript>
     </section>
     <footer><span>ACCESSO SU INVITO</span><a href="/">Torna al sito ↗</a></footer>

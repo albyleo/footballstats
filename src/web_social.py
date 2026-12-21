@@ -14,7 +14,7 @@ from starlette.responses import JSONResponse, RedirectResponse
 from mcp_endpoint import publishable_key
 
 PROVIDERS = ('google','apple')
-PAGES = ('/providers','/premium','/premium/forecasting','/documentation','/admin')
+PAGES = ('/providers','/premium','/premium/forecasting','/documentation','/admin','/ai')
 _lock = Lock()
 _settings = {}
 
@@ -44,20 +44,28 @@ def _auth(issuer,body=None):
         conn.close()
 
 
-def enabled(issuer):
+def login_options(issuer):
     # A provider outage must not prevent email/password login.
     with _lock:
         cached = _settings.get(issuer)
         if cached and cached[0]>monotonic():
             return cached[1]
         try:
-            external = _auth(issuer)['external']
+            settings = _auth(issuer)
+            external = settings['external']
             names = tuple(name for name in PROVIDERS if external.get(name) is True)
+            registration = (external.get('email') is True and settings.get('disable_signup') is False
+                            and settings.get('mailer_autoconfirm') is False)
             ttl = 120
         except Exception:
-            names,ttl = (),15
-        _settings[issuer] = (monotonic()+ttl,names)
-        return names
+            names,registration,ttl = (),False,15
+        options = dict(providers=names,registration=registration)
+        _settings[issuer] = (monotonic()+ttl,options)
+        return options
+
+
+def enabled(issuer):
+    return login_options(issuer)['providers']
 
 
 def destination(value):

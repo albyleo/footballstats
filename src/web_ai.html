@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0c100d">
+  <meta name="robots" content="noindex,nofollow">
+  <title>MyCombo AI | MyCombo srl</title>
+  <link rel="icon" href="/static/owl-logo.svg">
+  <link rel="stylesheet" href="/static/web-ai.css">
+  <script defer src="/static/web-session.js?v=3"></script>
+  <script defer src="/static/web-ai.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <a class="brand" href="/"><img src="/static/owl-logo.svg" alt="" width="34" height="34">MyCombo srl</a>
+    <nav aria-label="Navigazione"><a href="/providers">Esplora dati</a><a href="/premium">Premium</a>
+      <a href="/ai" aria-current="page">MyCombo AI</a></nav>
+  </header>
+  <main>
+    <div class="top">
+      <div><p class="overline">Premium / Analisi del calcio</p><h1>MyCombo <em>AI</em></h1></div>
+      <p class="source" id="revision">Connessione all’archivio…</p>
+    </div>
+    <form id="analysis">
+      <aside>
+        <h2>Archivio</h2>
+        <label>Campionato e stagione<select id="league" required></select></label>
+        <label>Tipo di analisi<select id="topic"></select></label>
+        <details id="filters">
+          <summary>Filtri facoltativi</summary>
+          <label>Squadra<select id="team"></select></label>
+          <label>Seconda squadra<select id="opponent"></select></label>
+          <label>Giocatore<input id="player" autocomplete="off" placeholder="Nome o cognome" maxlength="96"></label>
+          <div class="pair">
+            <label>Periodo<select id="window"><option value="0">Stagione</option><option value="5">Ultime 5</option><option value="10">Ultime 10</option><option value="20">Ultime 20</option></select></label>
+            <label>Campo<select id="venue"><option value="all">Tutti</option><option value="home">Casa</option><option value="away">Trasferta</option></select></label>
+          </div>
+          <p>Periodo e campo si applicano alle statistiche di squadra e giocatore. I confronti usano entrambe le sedi.</p>
+          <button type="button" class="quiet" id="reset">Azzera filtri</button>
+        </details>
+      </aside>
+      <section>
+        <div class="ask">
+          <label for="question">Cosa vuoi analizzare?</label>
+          <textarea id="question" rows="3" maxlength="360" placeholder="Scrivi una domanda sul campionato selezionato…" required></textarea>
+          <div class="bar">
+            <select id="model" aria-label="Modello per il commento"><option value="local">Solo dati MyCombo</option></select>
+            <span id="quota"></span>
+            <button type="submit" id="send" disabled>Analizza <span aria-hidden="true">↗</span></button>
+          </div>
+        </div>
+        <p id="privacy"></p>
+        <div id="examples" aria-label="Esempi di domande"></div>
+        <p id="message" role="status" aria-live="polite"></p>
+        <div id="answers"></div>
+      </section>
+    </form>
+  </main>
+  <template id="answer">
+    <article>
+      <p class="overline meta"></p>
+      <h2></h2>
+      <p class="asked"></p>
+      <div class="comment" hidden></div>
+      <p class="notice"></p>
+      <div class="scroll" tabindex="0" role="region" aria-label="Risultati"><table></table></div>
+      <footer></footer>
+    </article>
+  </template>
+</body>
+</html>

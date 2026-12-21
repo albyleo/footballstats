@@ -39,6 +39,8 @@ La risposta del provider torna a Supabase. L'applicazione scambia il codice mono
 
 ## Alternativa con password
 
+Per la registrazione autonoma abilita email e password, registrazioni e conferma email in Supabase Auth. Configura [SMTP per utenti esterni](https://supabase.com/docs/guides/auth/auth-smtp) e verifica il Site URL. Una volta autorizzato nel pannello, l'utente apre `/login`, sceglie **Prima volta? Registrati con email**, imposta una password di almeno 10 caratteri, conferma l'email e accede. Il modulo compare quando la configurazione Supabase consente la conferma. La password va direttamente a Supabase. L'autorizzazione all'archivio resta separata dalla creazione dell'account e viene verificata sul server.
+
 Per chi preferisce una password, autorizza l'indirizzo nel pannello e invia un invito da **Supabase → Authentication → Users → Add user → Invite user**. Con il link standard la persona arriva al sito e imposta la sua password. Se preferisci gestire l'accesso da riga di comando, usa lo UUID di un account già confermato senza invito pendente. Il primo comando abilita la dashboard con Premium e il secondo revoca l'accesso web ed elimina le sessioni web registrate.
 
 ```powershell
@@ -73,6 +75,6 @@ Controlla anche gli URL delle versioni precedenti con [Vercel Deployment Protect
 .\.venv\Scripts\python.exe scripts\check_web_access.py https://esempio.it
 ```
 
-Il controllo senza credenziali si aspetta 401 per i tre report, l'export, il POST MCP, il profilo e la gestione degli utenti. Le quattro pagine private devono restituire 303 verso il login. Verifica anche un accesso reale, il download di un Excel e il logout. Dopo il logout un URL di report deve tornare a rispondere 401.
+Il controllo senza credenziali si aspetta 401 per i tre report, l'export, il POST MCP, il profilo, la gestione degli utenti e le due API dell'assistente. Le cinque pagine private devono restituire 303 verso il login. Verifica anche un accesso reale, il download di un Excel e il logout. Dopo il logout un URL di report deve tornare a rispondere 401.
 
 Il server verifica la sessione prima della cache. Il cookie di produzione è HttpOnly, Secure e SameSite=Lax. Normalmente scade entro un'ora. Se selezioni **Resta connesso su questo dispositivo**, la sessione applicativa si rinnova durante l'uso per un massimo di 30 giorni e scade dopo circa 7 giorni di inattività. Il rinnovo riguarda esclusivamente la sessione web. MyCombo non conserva il refresh token di Supabase. Il database conserva l'impronta del cookie e verifica a ogni richiesta la presenza della sessione Supabase, eventuali sospensioni e l'abilitazione. I limiti condivisi per utente sono 90 richieste ai report e 6 esportazioni al minuto, con risposta 429 al superamento. I contenuti già scaricati dall'utente restano in suo possesso.

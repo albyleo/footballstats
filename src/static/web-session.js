@@ -30,6 +30,12 @@
     fetch('/auth/web/me',{cache:'no-store',redirect:'error'}).then(async response=>{
       if (!response.ok) return;
       const profile = await response.json();
+      if (profile.premium && location.pathname!=='/ai') {
+        const ai=document.createElement('a');
+        ai.href='/ai';
+        ai.textContent='MyCombo AI';
+        button.before(ai);
+      }
       if (profile.admin) {
         const link = document.createElement('a');
         link.href='/admin';

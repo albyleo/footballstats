@@ -127,7 +127,8 @@
     const names=(data.providers||[]).map(name=>name==='apple'?'Apple':'Google');
     el('method').textContent=names.length
       ? 'Accesso attivo con '+names.join(' e ')+'. Il pannello non invia email.'
-      : 'Google e Apple non sono attivi. Per i nuovi utenti abilita un provider su Supabase o usa l’invito email di Supabase Auth. Il pannello non invia email.';
+      : data.registration?'L’utente può registrarsi dal link con email e password. Per le conferme esterne configura SMTP su Supabase. Il pannello non invia email.':
+      'Per i nuovi utenti abilita un provider su Supabase o usa l’invito email di Supabase Auth. Il pannello non invia email.';
   }).catch(()=>{el('method').textContent='Impossibile verificare i metodi di accesso.';});
   run();
 })();

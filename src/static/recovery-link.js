@@ -8,6 +8,11 @@
   const type = fragment.get('type');
   const recovery = type === 'recovery' || type === 'invite';
   const expired = [fragment, query].some(p => p.get('error_code') === 'otp_expired');
+  if (type==='signup' && fragment.has('access_token') && !expired && !fragment.has('error')) {
+    history.replaceState(null,'',location.pathname);
+    location.replace('/login?confirmed=1');
+    return;
+  }
   if (!recovery && !expired && query.get('type') !== 'recovery') return;
   const token = recovery && !expired && !fragment.has('error') && fragment.get('access_token');
   history.replaceState(null, '', location.pathname);

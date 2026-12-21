@@ -19,6 +19,7 @@ import premium_stats
 import forecasting
 import mcp_endpoint
 import web_auth
+import web_ai
 from web_auth import private_route
 from public_report import public_report
 from excel_export import export_excel
@@ -145,6 +146,7 @@ async def provider_report(request):
 app = Starlette(routes=[
     *mcp_endpoint.routes,
     *web_auth.routes,
+    *web_ai.routes,
     private_route('/premium/forecasting', forecast_page, operation='premium_page'),
     private_route('/api/premium/forecasting', forecast_report, operation='premium'),
     private_route('/premium', premium_page, operation='premium_page'),
@@ -161,7 +163,7 @@ app = Starlette(routes=[
 def load_local_storage_config(path=None):
     """Use the local reader settings without loading importer or admin secrets."""
     if path is None:
-        for filename in ('.env.supabase','.env.mcp'):
+        for filename in ('.env.supabase','.env.mcp','.env.ai'):
             load_local_storage_config(Path(__file__).resolve().parents[1] / filename)
         return
     path = Path(path)
@@ -171,7 +173,8 @@ def load_local_storage_config(path=None):
         key, separator, value = line.partition('=')
         key = key.strip()
         if separator and key in ('FOOTBALL_STORAGE', 'FOOTBALL_DATABASE_URL','MCP_RUNTIME_DATABASE_URL',
-                                  'MCP_ORIGIN','MCP_ISSUER','MCP_PUBLISHABLE_KEY','MCP_OAUTH_CLIENTS'):
+                                  'MCP_ORIGIN','MCP_ISSUER','MCP_PUBLISHABLE_KEY','MCP_OAUTH_CLIENTS',
+                                  'CLOUDFLARE_ACCOUNT_ID','CLOUDFLARE_AI_TOKEN'):
             value = value.strip().strip('"\'')
             if value:
                 os.environ.setdefault(key, value)

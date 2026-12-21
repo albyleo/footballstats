@@ -48,7 +48,7 @@ async function page(suffix, replies=[]) {
 
 test('homepage preserves regular anchors and forwards only recovery access token',()=>{
   assert.deepEqual(landing('#azienda'),[]);
-  assert.deepEqual(landing('#access_token=login&type=signup'),[]);
+  assert.deepEqual(landing('#access_token=login&refresh_token=private&type=signup'),['/','/login?confirmed=1']);
   assert.deepEqual(landing(recovery+'&next=https://other.example'),['/',route+'#type=recovery&access_token=sample']);
   assert.deepEqual(landing('#type=invite&access_token=sample&refresh_token=discard'),['/',route+'#type=invite&access_token=sample']);
   assert.deepEqual(landing('#error=access_denied&error_code=otp_expired'),['/',route+'#error_code=otp_expired']);

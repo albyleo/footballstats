@@ -19,4 +19,7 @@ footer{gap:12px;flex-wrap:wrap}
 .divider{display:flex;gap:10px;align-items:center;color:#aab5a3;font-size:12px;margin:22px 0}
 .divider:before,.divider:after{content:"";flex:1;background:#394334;height:1px}
 #relay{font-size:12px;line-height:1.55}
+.switch{padding:10px 0 0;margin-top:8px;display:block;background:transparent;border:none;color:var(--lime,#c7f54e);text-align:center;font-size:14px}
+.switch:hover{text-decoration:underline}
+.remember[hidden]{display:none}
 .notice{color:#e0f6b6}

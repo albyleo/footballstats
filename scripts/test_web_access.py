@@ -27,8 +27,9 @@ ISSUER = 'https://mycombotest.supabase.co/auth/v1'
 UID, SID = uuid4(),uuid4()
 COOKIE = '__Host-mycombo'
 SESSION = '/auth/web/session'
-ROUTES = ['/api/providers/report','/api/premium/report','/api/premium/forecasting','/api/export.xlsx']
-PAGES = ['/providers','/premium','/premium/forecasting']
+ROUTES = ['/api/providers/report','/api/premium/report','/api/premium/forecasting','/api/export.xlsx',
+          '/api/ai/options','/api/ai/ask']
+PAGES = ['/providers','/premium','/premium/forecasting','/ai']
 ENV = dict(MCP_ISSUER=ISSUER,MCP_ORIGIN=ORIGIN,MCP_PUBLISHABLE_KEY='sb_publishable_test',
            MCP_RUNTIME_DATABASE_URL='unused',FOOTBALL_STORAGE='supabase',VERCEL='1')
 SIGNER = ec.generate_private_key(ec.SECP256R1())
@@ -54,7 +55,7 @@ class DashboardTests(unittest.TestCase):
         return self.client.post(SESSION,headers={'Authorization':'Bearer '+(token or signed()),'Origin':origin})
 
     def fetch(self,path,**headers):
-        if path.endswith('.xlsx'):
+        if path.endswith('.xlsx') or path=='/api/ai/ask':
             return self.client.post(path,json=[['Gol'],[4]],headers={'origin':ORIGIN,**headers})
         return self.client.get(path,headers=headers)
 
@@ -118,7 +119,7 @@ class DashboardTests(unittest.TestCase):
         self.db.return_value = 200
         for path in PAGES:
             self.assertEqual(self.fetch(path).status_code,200)
-            self.assertEqual(self.db.call_args.args[1],[digest,'premium_page' if path.startswith('/premium') else 'page'])
+            self.assertEqual(self.db.call_args.args[1],[digest,'page' if path=='/providers' else 'premium_page'])
         self.assertEqual(self.fetch('/api/export.xlsx').status_code,200)
         self.assertEqual(self.db.call_args.args[1],[digest,'export'])
         with patch.object(webapp.forecasting,'report',return_value={'status':'ok'}):
@@ -211,7 +212,9 @@ class DashboardTests(unittest.TestCase):
         start='/auth/web/social?provider=google&next=//other.example/providers'
         with patch.object(web_social,'enabled',return_value=('apple',)):
             self.assertEqual(self.client.post(start,headers={'origin':ORIGIN}).status_code,400)
-            self.assertEqual(self.client.get('/auth/web/providers').json()['providers'],['apple'])
+            with patch.object(web_social,'_settings',{}), patch.object(web_social,'_auth',return_value={
+                'external':{'apple':True,'email':True},'disable_signup':False,'mailer_autoconfirm':False}):
+                self.assertEqual(self.client.get('/auth/web/providers').json(),dict(providers=['apple'],registration=True))
         with patch.object(web_social,'enabled',return_value=('google',)),patch.object(web_social,'_auth') as auth:
             def finish(token):
                 auth.return_value={'access_token':token}
