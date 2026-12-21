@@ -185,8 +185,44 @@ class MCPTests(unittest.TestCase):
             self.assertEqual(self.client.get(config).status_code,503)
             self.assertEqual(self.call('get_data_coverage',{}).status_code,503)
 
+    def test_dual_registry_handshake_tools_and_independent_revocation(self):
+        claude_id = str(uuid4())
+        callbacks = {CLIENT:'https://chatgpt.com/connector/oauth/xyz-123',
+                     claude_id:'https://claude.ai/api/mcp/auth_callback'}
+        with (patch.dict(os.environ,MCP_OAUTH_CLIENTS='chatgpt,claude'),
+              patch.object(cloud_store,'connect') as db,
+              patch.object(mcp_tools,'cached',return_value={'revision':123}) as cache):
+            conn = db.return_value.__enter__.return_value
+            def execute(sql,params):
+                self.assertIn('mcp_api.assistant_clients',sql)
+                if 'mcp_api.admit' not in sql:
+                    self.assertEqual(params,[ORIGIN+'/mcp'])
+                    return Mock(fetchall=lambda:list(callbacks.items()))
+                cid = str(params[1])
+                self.assertEqual(list(map(str,params)),[USER,cid,ORIGIN+'/mcp',ORIGIN+'/mcp',cid])
+                return Mock(fetchone=lambda:(123,) if cid in callbacks else None)
+            conn.execute.side_effect = execute
+            self.assertEqual(self.client.get('/oauth/consent/config').json()['clients'],callbacks)
+            self.assertEqual(self.client.post('/mcp').status_code,401)
+            original = self.headers
+            self.headers = {**original,'Authorization':'Bearer '+signed(client_id=claude_id)}
+            def request(method,params):
+                return self.client.post('/mcp',headers=self.headers,json={
+                    'jsonrpc':'2.0','id':1,'method':method,'params':params}).json()['result']
+            result = request('initialize',dict(protocolVersion='2025-06-18',capabilities={},
+                              clientInfo=dict(name='Claude',version='test')))
+            self.assertIn('tools',result['capabilities'])
+            self.assertEqual({tool['name'] for tool in request('tools/list',{})['tools']},set(ARGS))
+            self.assertFalse(self.call('get_data_coverage',{}).json()['result']['isError'])
+            del callbacks[claude_id]
+            self.assertEqual(self.call('get_data_coverage',{}).status_code,403)
+            self.headers = original
+            self.assertFalse(self.call('get_data_coverage',{}).json()['result']['isError'])
+            self.assertEqual(cache.call_count,2)
+
     def test_malformed_client_settings_fail_closed(self):
-        for value in ('null','', '{}', '[]','chatgpt.com','{"invalid":"https://example.test/return"}'):
+        for value in ('null','', '{}', '[]','chatgpt.com','chatgpt,unknown','chatgpt,claude,',
+                      '{"invalid":"https://example.test/return"}'):
             with patch.dict(os.environ,MCP_OAUTH_CLIENTS=value):
                 self.assertEqual(self.call('get_data_coverage',{}).status_code,503)
                 self.assertEqual(self.client.get('/oauth/consent/config').status_code,404)
@@ -200,14 +236,37 @@ class MCPTests(unittest.TestCase):
                 conn.execute.return_value.fetchall.return_value = users
                 conn.execute.return_value.fetchone.side_effect = [client,callback,(claims,)]
                 with self.assertRaises(ValueError):
-                    setup_mcp.grant_chatgpt(conn,CLIENT)
+                    setup_mcp.grant_assistant(conn,CLIENT,assistant='chatgpt')
                 self.assertIs(conn.transaction.return_value.__exit__.call_args.args[0],ValueError)
             conn = MagicMock()
             conn.execute.return_value.fetchall.return_value = [(USER,)]
             conn.execute.return_value.fetchone.side_effect = [True,True,({'mycombo_read':True,'aud':ORIGIN+'/mcp'},)]
             with patch('builtins.print'):
-                setup_mcp.grant_chatgpt(conn,CLIENT)
+                setup_mcp.grant_assistant(conn,CLIENT,assistant='chatgpt')
             self.assertIsNone(conn.transaction.return_value.__exit__.call_args.args[0])
+
+    def test_claude_registration_checks_callback_and_rolls_back_on_invalid_grant(self):
+        valid = {'mycombo_read':True,'aud':ORIGIN+'/mcp'}
+        for installed,callback,claims in [(False,False,{}),(False,True,{}),(False,True,valid),(True,True,valid)]:
+            with (self.subTest(installed=installed,callback=callback,claims=claims),
+                  patch.dict(os.environ,MCP_OAUTH_CLIENTS='chatgpt,claude' if installed else 'chatgpt'),
+                  patch('builtins.print')):
+                conn = MagicMock()
+                conn.execute.return_value.fetchall.return_value = [(USER,)]
+                conn.execute.return_value.fetchone.side_effect = [True,(installed,),callback,(claims,)]
+                if claims:
+                    setup_mcp.grant_assistant(conn,CLIENT,assistant='claude')
+                    self.assertIsNone(conn.transaction.return_value.__exit__.call_args.args[0])
+                else:
+                    with self.assertRaises(ValueError):
+                        setup_mcp.grant_assistant(conn,CLIENT,assistant='claude')
+                    self.assertIs(conn.transaction.return_value.__exit__.call_args.args[0],ValueError)
+                commands = [call.args for call in conn.execute.call_args_list]
+                self.assertEqual(any('create or replace function mcp_api.assistant_clients' in c[0]
+                                     for c in commands),not installed)
+                check, = [c for c in commands if 'FROM mcp_api.assistant_clients' in c[0]]
+                self.assertIn('callback=%s',check[0])
+                self.assertEqual(check[1],[ORIGIN+'/mcp',CLIENT,'https://claude.ai/api/mcp/auth_callback'])
 
     def test_denial_limit_and_storage_failure_are_closed(self):
         with patch.object(endpoint,'admit',side_effect=[-1,-2,Exception('private')]):

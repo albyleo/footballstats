@@ -20,6 +20,7 @@ NO_STORE = {'Cache-Control':'no-store'}
 LOG = logging.getLogger(__name__)
 CONSENT = Path(__file__).resolve().with_name('mcp_consent.html')
 RESET_PASSWORD = CONSENT.with_name('reset_password.html')
+ASSISTANTS = 'chatgpt,claude'
 
 
 @dataclass(frozen=True)
@@ -38,8 +39,14 @@ class Resource:
 
 @dataclass(frozen=True)
 class Settings(Resource):
-    clients: dict | None  # None selects the explicit ChatGPT grant registry.
+    clients: dict | None  # None selects a grant registry in PostgreSQL.
     publishable: str
+    include_claude: bool = False
+
+    @property
+    def registry(self):
+        # Only these two fixed SQL identifiers can be used, never an environment value.
+        return 'mcp_api.assistant_clients' if self.include_claude else 'mcp_api.chatgpt_clients'
 
 
 def _value(name):
@@ -91,14 +98,15 @@ def settings(resource=None):
         return None
     try:
         raw = _value('MCP_OAUTH_CLIENTS')
-        clients = None if raw == 'chatgpt' else json.loads(raw)
-        if raw != 'chatgpt' and not (isinstance(clients,dict) and clients
+        registered = raw in ('chatgpt',ASSISTANTS)
+        clients = None if registered else json.loads(raw)
+        if not registered and not (isinstance(clients,dict) and clients
                 and all(str(UUID(cid))==cid and re.fullmatch(r'https://[a-zA-Z0-9.-]+/[a-zA-Z0-9_./-]+',url)
                         for cid,url in clients.items())):
             return _invalid('MCP_OAUTH_CLIENTS')
     except (ValueError,TypeError):
         return _invalid('MCP_OAUTH_CLIENTS')
-    return Settings(resource.origin,resource.issuer,clients,public)
+    return Settings(resource.origin,resource.issuer,clients,public,include_claude=raw==ASSISTANTS)
 
 
 def valid_host(cfg,headers):
@@ -124,7 +132,7 @@ def consent_clients(cfg):
     if cfg.clients is not None:
         return cfg.clients
     with cloud_store.connect('MCP_RUNTIME_DATABASE_URL') as conn:
-        rows = conn.execute('SELECT client_id, callback FROM mcp_api.chatgpt_clients(%s)',
+        rows = conn.execute(f'SELECT client_id, callback FROM {cfg.registry}(%s)',
                             [cfg.resource]).fetchall()
     return {str(cid): callback for cid,callback in rows}
 
@@ -203,8 +211,8 @@ def admit(token,cfg):
         if cfg.clients is None:
             # One DB round trip. Check the active OAuth client AND the exact
             # user/client/resource grant before any tool, including cache hits.
-            row = conn.execute('''SELECT mcp_api.admit(%s,%s,%s)
-                WHERE EXISTS (SELECT 1 FROM mcp_api.chatgpt_clients(%s) WHERE client_id=%s)''',
+            row = conn.execute(f'''SELECT mcp_api.admit(%s,%s,%s)
+                WHERE EXISTS (SELECT 1 FROM {cfg.registry}(%s) WHERE client_id=%s)''',
                 [*identity,cfg.resource,cfg.resource,identity[1]]).fetchone()
             return row[0] if row else -1
         return conn.execute('SELECT mcp_api.admit(%s,%s,%s)',[*identity,cfg.resource]).fetchone()[0]

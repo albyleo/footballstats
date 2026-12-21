@@ -24,6 +24,30 @@ Il comando verifica il redirect e simula il contenuto del token nella stessa tra
 
 Vedi le guide OpenAI sulla [connessione a ChatGPT](https://developers.openai.com/plugins/deploy/connect-chatgpt) e sui [redirect OAuth](https://developers.openai.com/plugins/build/auth).
 
+## Aggiungere Claude a ChatGPT
+
+Per Claude.ai e Claude Desktop usa lo stesso URL HTTPS `/mcp`, gli stessi strumenti e lo stesso account MyCombo. Ciascun assistente ha un client OAuth e un consenso separati. La quota per utente è condivisa. Non serve una chiave API Anthropic. Questa procedura presuppone che ChatGPT funzioni già con `MCP_OAUTH_CLIENTS=chatgpt`.
+
+1. In **Supabase → Authentication → OAuth Server** crea un nuovo client manuale chiamato `Claude - MyCombo`. Imposta come unico redirect `https://claude.ai/api/mcp/auth_callback`. Per un client riservato lascia **Public Client** disattivato. Conserva ID e segreto in un gestore di password. Mantieni il client ChatGPT, l’hook e il percorso di consenso esistenti. Lascia disattivata la registrazione dinamica.
+2. Nella radice del progetto esegui il comando seguente con il solo UUID del nuovo client. Se esistono più utenti confermati aggiungi `--user-id UUID_UTENTE`. Evita di inserire il segreto nella shell, nel repository e su Vercel.
+
+```powershell
+.\.venv\Scripts\python.exe scripts\setup_mcp.py claude --client-id UUID_CLIENT_CLAUDE
+.\.venv\Scripts\python.exe scripts\setup_mcp.py status
+```
+
+Il primo comando installa la funzione della migrazione 006 se manca, verifica il redirect e simula l'hook nella stessa transazione del permesso. Se un controllo fallisce, annulla le modifiche. Prima di procedere controlla che `status` riporti entrambi i client autorizzati. È normale che manchi ancora il consenso di Claude.
+
+3. Pubblica il backend aggiornato mantenendo inizialmente la modalità `chatgpt`. Dopo il deploy e la verifica del punto 2, imposta `MCP_OAUTH_CLIENTS=chatgpt,claude` in `.env.mcp`. In **Vercel → Production** modifica la variabile esistente `MCP_OAUTH_CLIENTS` inserendo solo `chatgpt,claude` e avvia un nuovo deploy del codice aggiornato. Abilitare la modalità doppia prima di avere sia la nuova funzione SQL sia il nuovo backend può interrompere l'accesso MCP.
+4. Verifica che `/oauth/consent/config` restituisca i due redirect attesi in `clients`. In [Claude → Connettori](https://claude.ai/customize/connectors) scegli **+ Add → Add custom connector** e incolla l'URL completo `https://app.example.com/mcp` sul tuo dominio. Seleziona **OAuth → Your own OAuth client**, inserisci ID e segreto di Claude e premi **Connect**. Accedi sul dominio MyCombo e autorizza la lettura dopo aver controllato la destinazione `claude.ai`.
+5. In una nuova chat chiedi «Usa esclusivamente MyCombo. Esegui get_data_coverage per la Serie A e mostra source, tool, revision e latest_result. Se non hai accesso, fermati senza cercare online». Controlla la chiamata allo strumento. Con `status` puoi verificare consensi e sessioni per assistente. L'orario dell'ultima richiesta MCP è aggregato per utente e da solo non identifica l'assistente.
+
+Per disattivare solo Claude usa `revoke --user-id UUID_UTENTE --client-id UUID_CLIENT_CLAUDE` con lo stesso script, revoca il relativo consenso OAuth e scollega il connettore. Per ripristinare la modalità originale su Vercel imposta `MCP_OAUTH_CLIENTS=chatgpt` e ridistribuisci il backend. La funzione SQL 005 rimane invariata.
+
+Riferimenti per [connettori remoti di Claude](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp), [OAuth su Claude](https://claude.com/docs/connectors/building/authentication) e [registrazione manuale su Supabase](https://supabase.com/docs/guides/auth/oauth-server/getting-started).
+
+## Gestione dell'account e dei collegamenti
+
 ### Recupero della password MyCombo
 
 Apri `/auth/reset-password` sul dominio di produzione oppure **Password dimenticata?** durante il collegamento. Inserisci l’email dell’utente Supabase Auth. Usa il messaggio più recente e verifica l’account mostrato prima di impostare la nuova password. Dopo il salvataggio riavvia la connessione dall’assistente.
@@ -53,9 +77,9 @@ Il Client Secret serve al client OAuth di ChatGPT. Tienilo fuori dalle variabili
 
 Il file `.secrets/chatgpt.xml` contiene l'identificativo pubblico e il segreto cifrato con [Windows DPAPI](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/export-clixml). Il segreto è recuperabile con lo stesso account sullo stesso PC, anche dai programmi eseguiti con quell'account. Mantieni una copia in un gestore di password se devi cambiare computer. Lo script evita di sovrascrivere una copia esistente. La verifica locale non autentica il client su Supabase.
 
-## Alternativa con Claude o elenco manuale di client
+## Configurazione alternativa con elenco JSON manuale
 
-La modalità JSON sostituisce la modalità `chatgpt`. Per più servizi nella stessa installazione includi tutti gli UUID e i redirect autorizzati nella mappa JSON. Conserva i permessi individuali anche in questa modalità.
+La modalità JSON sostituisce il registro PostgreSQL dei client ammessi. Se stai aggiungendo Claude a ChatGPT segui la procedura sopra. Per più servizi in modalità JSON includi tutti gli UUID e i redirect autorizzati nella mappa. Conserva i permessi individuali anche in questa modalità.
 
 Il progetto non invia richieste a un’API LLM. Restano i limiti di utilizzo del servizio scelto e dell’infrastruttura. Consulta le [istruzioni di Claude](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
 
@@ -65,7 +89,7 @@ Servono il dominio HTTPS di produzione, un progetto Supabase e i ruoli di lettur
 
 **Se esiste già il file privato `.env.mcp`, passa al punto 2.** Non rigenerare le credenziali.
 
-Solo per una nuova installazione, dopo le prime tre migrazioni dell’archivio, il comando seguente applica le migrazioni MCP 004 e 005 e genera la password del ruolo tecnico. Occorrono la connessione locale del proprietario e quella del lettore Supabase tramite pooler.
+Solo per una nuova installazione, dopo le prime tre migrazioni dell’archivio, il comando seguente applica le migrazioni MCP 004, 005 e 006 e genera la password del ruolo tecnico. Occorrono la connessione locale del proprietario e quella del lettore Supabase tramite pooler.
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\setup_mcp.py provision --origin https://app.example.com
@@ -110,7 +134,7 @@ In **Settings → Environment Variables** aggiungi in Production i cinque valori
 | `MCP_ORIGIN` | Dominio HTTPS senza percorso né slash finale |
 | `MCP_ISSUER` | URL Supabase del progetto terminante in `/auth/v1` |
 | `MCP_PUBLISHABLE_KEY` | Chiave pubblica per la pagina di consenso |
-| `MCP_OAUTH_CLIENTS` | `chatgpt` per usare i client ChatGPT autorizzati in Supabase oppure mappa JSON degli ID e redirect HTTPS |
+| `MCP_OAUTH_CLIENTS` | `chatgpt` per il solo ChatGPT, `chatgpt,claude` per entrambi con migrazione 006, oppure mappa JSON degli ID e redirect HTTPS |
 
 Non aggiungere le credenziali dei fornitori sportivi, la connessione proprietario o quella di importazione all’ambiente web. Dopo aver salvato le variabili pubblica il codice o avvia un nuovo deploy.
 

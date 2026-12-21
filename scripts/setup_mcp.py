@@ -11,10 +11,23 @@ from psycopg import sql
 
 from supabase_data import ROOT, connect, load_config
 from webapp import load_local_storage_config
+from mcp_endpoint import ASSISTANTS
 
 ENV = ROOT/'.env.mcp'
 MIGRATION = ROOT/'supabase/migrations/202612190004_mcp.sql'
 CHATGPT_MIGRATION = ROOT/'supabase/migrations/202612190005_mcp_chatgpt.sql'
+CLAUDE_MIGRATION = ROOT/'supabase/migrations/202612210006_mcp_claude.sql'
+CLAUDE_CALLBACK = 'https://claude.ai/api/mcp/auth_callback'
+
+
+def install_migration(conn, path):
+    # Keep DDL and grant in the same transaction. The standalone script has its own.
+    body = path.read_text(encoding='utf-8').split('begin;',1)[1].rsplit('commit;',1)[0]
+    conn.execute(body,prepare=False)
+
+
+def has_assistant_registry(conn):
+    return conn.execute("SELECT to_regprocedure('mcp_api.assistant_clients(text)') IS NOT NULL").fetchone()[0]
 
 
 def provision(conn, origin):
@@ -37,10 +50,8 @@ def provision(conn, origin):
     created = False
     try:
         with conn.transaction():
-            for path in (MIGRATION, CHATGPT_MIGRATION):
-                # The migrations supply their own transactions under Supabase CLI.
-                body = path.read_text(encoding='utf-8').split('begin;',1)[1].rsplit('commit;',1)[0]
-                conn.execute(body,prepare=False)
+            for path in (MIGRATION, CHATGPT_MIGRATION, CLAUDE_MIGRATION):
+                install_migration(conn,path)
             conn.execute(sql.SQL('alter role mycombo_runtime password {}').format(sql.Literal(password)))
             with ENV.open('x',encoding='utf-8') as file:
                 created = True
@@ -54,13 +65,15 @@ def provision(conn, origin):
     print('MCP schema initialized. Private settings saved in .env.mcp. Access is disabled.')
 
 
-def grant_chatgpt(conn, client_id, user_id=None):
+def grant_assistant(conn, client_id, user_id=None, *, assistant):
     """Only enable an explicitly named client, in a single transaction."""
     origin = os.environ.get('MCP_ORIGIN','')
     if not client_id or not re.fullmatch(r'https://[a-z0-9.-]+',origin):
         raise ValueError('Servono --client-id e MCP_ORIGIN valido.')
-    if os.getenv('MCP_OAUTH_CLIENTS') != 'chatgpt':
-        raise ValueError('Imposta MCP_OAUTH_CLIENTS=chatgpt per usare questo comando.')
+    if os.getenv('MCP_OAUTH_CLIENTS') not in ('chatgpt',ASSISTANTS):
+        raise ValueError('La configurazione JSON usa il comando grant.')
+    if assistant not in ('chatgpt','claude'):
+        raise ValueError('Assistente non riconosciuto.')
     resource = origin+'/mcp'
     with conn.transaction():
         users = conn.execute('''SELECT id FROM auth.users
@@ -75,22 +88,36 @@ def grant_chatgpt(conn, client_id, user_id=None):
             raise ValueError('Client OAuth assente. Registralo prima su Supabase.')
         conn.execute('''INSERT INTO mcp_api.grants(user_id,client_id,resource)
                         VALUES (%s,%s,%s) ON CONFLICT DO NOTHING''',[uid,client_id,resource])
-        if not conn.execute('SELECT 1 FROM mcp_api.chatgpt_clients(%s) WHERE client_id=%s',
-                            [resource,client_id]).fetchone():
+        if assistant=='claude':
+            if not has_assistant_registry(conn):
+                install_migration(conn,CLAUDE_MIGRATION)
+            if not conn.execute('''SELECT 1 FROM mcp_api.assistant_clients(%s)
+                    WHERE client_id=%s AND callback=%s''',[resource,client_id,CLAUDE_CALLBACK]).fetchone():
+                raise ValueError('Usa un client manuale dedicato con il solo redirect '+CLAUDE_CALLBACK)
+        elif not conn.execute('SELECT 1 FROM mcp_api.chatgpt_clients(%s) WHERE client_id=%s',
+                              [resource,client_id]).fetchone():
             raise ValueError('Verifica che il client sia manuale e abbia un solo redirect ufficiale ChatGPT.')
         event = {'claims':{'sub':str(uid),'client_id':str(client_id),'aud':'authenticated'}}
         claims = conn.execute("SELECT mcp_api.access_token_hook(%s::jsonb)->'claims'",
                               [json.dumps(event)]).fetchone()[0]
         if claims.get('mycombo_read') is not True or claims.get('aud') != resource:
             raise ValueError('Verifica del permesso fallita. Nessuna modifica applicata.')
-    print('ChatGPT autorizzato in sola lettura. Esegui ora il collegamento in ChatGPT.')
+    if assistant=='claude':
+        print('Permesso Claude registrato. Pubblica il backend aggiornato e imposta MCP_OAUTH_CLIENTS='
+              +ASSISTANTS+' in .env.mcp e su Vercel. Completa il consenso in Claude.')
+    else:
+        print('ChatGPT autorizzato in sola lettura. Esegui ora il collegamento in ChatGPT.')
 
 
-def connection_status(conn,resource):
+def connection_status(conn,resource,*,claude=False):
     """Distinguish a local grant, OAuth approval and actual MCP traffic."""
-    row = conn.execute('''WITH allowed AS (
+    name = 'Claude' if claude else 'ChatGPT'
+    registry = ('mcp_api.assistant_clients(%s) c ON c.client_id=g.client_id AND c.callback=%s'
+                if claude else 'mcp_api.chatgpt_clients(%s) c ON c.client_id=g.client_id')
+    params = [resource,CLAUDE_CALLBACK] if claude else [resource]
+    row = conn.execute(f'''WITH allowed AS (
         SELECT g.client_id,g.user_id FROM mcp_api.grants g
-        JOIN mcp_api.chatgpt_clients(%s) c ON c.client_id=g.client_id
+        JOIN {registry}
         WHERE g.resource=%s
     )
     SELECT (SELECT status::text FROM auth.oauth_authorizations
@@ -102,21 +129,21 @@ def connection_status(conn,resource):
               ON a.client_id=s.oauth_client_id AND a.user_id=s.user_id
             WHERE s.not_after IS NULL OR s.not_after>now()),
            (SELECT max(minute_start) FROM mcp_api.usage
-            WHERE user_id IN (SELECT user_id FROM allowed))''',[resource]*3).fetchone()
+            WHERE user_id IN (SELECT user_id FROM allowed))''',params+[resource,resource]).fetchone()
     request,consents,sessions,last = row
-    print('Ultima richiesta OAuth: %s | Consensi ChatGPT: %s | Sessioni registrate: %s' %
-          (request or 'assente',consents,sessions))
+    print('%s | Ultima richiesta OAuth: %s | Consensi attivi: %s | Sessioni registrate: %s' %
+          (name,request or 'assente',consents,sessions))
     print('Ultima richiesta MCP accettata per gli utenti abilitati (tutti i client):',
           last.isoformat() if last else 'nessuna')
     if not consents or not sessions:
-        print('Apri MyCombo in ChatGPT, avvia Connetti e completa Autorizza la lettura nella nuova pagina.')
+        print('Apri MyCombo in '+name+', avvia Connetti e completa Autorizza la lettura nella nuova pagina.')
     elif not last:
-        print('Prova @MyCombo in una nuova chat. Se non funziona, verifica il token hook e i log di /mcp.')
+        print('Prova MyCombo in una nuova chat. Se non funziona, verifica il token hook e i log di /mcp.')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['provision','grant','chatgpt','revoke','status'])
+    parser.add_argument('action',choices=['provision','grant','chatgpt','claude','revoke','status'])
     parser.add_argument('--origin')
     parser.add_argument('--user-id',type=UUID)
     parser.add_argument('--client-id',type=UUID)
@@ -138,9 +165,18 @@ def main():
             print('Publishable key locale:', 'presente' if os.getenv('MCP_PUBLISHABLE_KEY','').startswith('sb_publishable_') else 'assente')
             if row[3]:
                 connection_status(conn,resource)
+            claude = 0
+            if has_assistant_registry(conn):
+                claude = conn.execute('SELECT count(*) FROM mcp_api.assistant_clients(%s) WHERE callback=%s',
+                                      [resource,CLAUDE_CALLBACK]).fetchone()[0]
+            print('Client Claude autorizzati nel registro:',claude)
+            if claude:
+                if os.getenv('MCP_OAUTH_CLIENTS')=='chatgpt':
+                    print('Claude escluso localmente. Controlla MCP_OAUTH_CLIENTS anche in Vercel.')
+                connection_status(conn,resource,claude=True)
             return
-        if args.action=='chatgpt':
-            return grant_chatgpt(conn,args.client_id,args.user_id)
+        if args.action in ('chatgpt','claude'):
+            return grant_assistant(conn,args.client_id,args.user_id,assistant=args.action)
         if not (args.user_id and args.client_id):
             parser.error('Both --user-id and --client-id are required.')
         if args.action=='revoke':
@@ -153,8 +189,8 @@ def main():
         if not conn.execute('select 1 from auth.oauth_clients where id=%s and deleted_at is null',[args.client_id]).fetchone():
             raise ValueError('Register this OAuth client first.')
         origin = os.environ.get('MCP_ORIGIN','')
-        if os.environ.get('MCP_OAUTH_CLIENTS')=='chatgpt':
-            raise ValueError('Usa il comando chatgpt per questo ambiente.')
+        if os.environ.get('MCP_OAUTH_CLIENTS') in ('chatgpt',ASSISTANTS):
+            raise ValueError('Usa il comando chatgpt o claude per questo ambiente.')
         clients = json.loads(os.environ.get('MCP_OAUTH_CLIENTS','{}'))
         if not re.fullmatch(r'https://[a-z0-9.-]+',origin) or str(args.client_id) not in clients:
             raise ValueError('Complete the client configuration in .env.mcp first.')
