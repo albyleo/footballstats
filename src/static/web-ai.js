@@ -4,48 +4,91 @@
   const number=new Intl.NumberFormat('it-IT',{maximumFractionDigits:2});
   const date=value=>value?value.slice(0,10).split('-').reverse().join('/'):'—';
   const cell=value=>value==null?'—':typeof value==='number'?number.format(value):String(value);
+  const fold=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
   const messages={
-    offline:'Modelli esterni non configurati. Sono disponibili le analisi sui dati MyCombo.',
-    unavailable:'Controllo della quota non disponibile. Analisi limitata ai dati MyCombo.',
-    local:'Analisi calcolata dall’archivio. Nessuna chiamata a un modello.',
-    limit:'Quota disponibile insufficiente. I dati MyCombo restano consultabili. Ripristino alle 00:00 UTC.',
+    offline:'Modelli non configurati sul server. L’amministratore deve verificare le due variabili Cloudflare e il deploy.',
+    unavailable:'Controllo della quota AI non disponibile. Ricarica la pagina per riprovare.',
+    local:'Hai selezionato solo i dati MyCombo.',
+    empty:'Nessuna osservazione per i filtri indicati. Prova a estendere il periodo o a cambiare metrica.',
+    restricted:'Indisponibilità, quote storiche e stime non aggiornate restano locali.',
+    oversize:'Sintesi troppo grande per il modello. Restringi i filtri.',
     busy:'Hai già una richiesta in corso. Nessuna chiamata aggiuntiva.',
-    failed:'Il modello non ha completato la risposta. Il tentativo è conteggiato e non viene ripetuto.',
-    private:'Possibile dato privato nella domanda. Nessun invio al modello.'
+    private:'Possibile dato privato nella domanda. Nessun invio al modello.',
+    stale:'Il calendario è cambiato dal momento della risposta. Riprova dopo la scadenza della cache.',
+    cached:'Risposta riutilizzata dalla cache privata. Nessuna nuova chiamata.'
   };
-  let catalog=[],running=false,usage={};
-  const active=()=>catalog[Number(el('league').value)];
+  const reasons={
+    credentials:'Cloudflare ha rifiutato le credenziali.',
+    throttled:'Cloudflare ha imposto un limite di utilizzo.',
+    length:'Il modello ha raggiunto il limite di risposta.',
+    timeout:'Tempo di risposta del modello scaduto.',
+    provider:'Il servizio AI non ha risposto correttamente.',
+    plan:'Il modello ha proposto una lettura non valida. Prova a precisare la domanda.',
+    size:'I dati richiesti superano lo spazio disponibile. Restringi il confronto.',
+    invalid:'Risposta incompleta o non valida.'
+  };
+  let config,groups=[],kind='auto',running=false,usage={},roster=new Map();
   function feedback(text='',error=false){
     el('message').textContent=text;
     el('message').dataset.error=String(error);
   }
+  function limit(info,model){
+    if (info.remaining===0) return 'Tentativi personali esauriti.';
+    if (info.budget<(model==='qwen'?220:40)) return 'Budget condiviso insufficiente per questo modello.';
+    return '';
+  }
   function info(){
-    const external=el('model').value!=='local';
-    el('privacy').textContent=external
-      ? 'Cloudflare riceve la domanda e una sintesi dei dati della tabella. Non inserire dati personali. Ogni domanda è indipendente.'
-      : messages[usage.state]||'Solo archivio MyCombo. Nessun invio esterno. Ogni domanda è indipendente.';
+    const model=el('model').value;
+    const external=model!=='local';
+    const warning=external?limit(usage,model):'';
+    const privacy=el('privacy');
+    privacy.dataset.warning=String(Boolean(warning||usage.state!=='ready'));
+    privacy.textContent=external
+      ? (warning?warning+' Fino alle 00:00 UTC sono disponibili cache e tabelle. ' : '')+
+        'Il modello sceglie i dati e li interpreta. Cloudflare riceve la domanda, i filtri e una sintesi sportiva. Fino a due chiamate per domanda, una sola quota. Evita dati personali. Ogni domanda è indipendente.'
+      : (messages[usage.state]||'Solo archivio MyCombo. Nessun invio esterno. Ogni domanda è indipendente.');
     el('quota').textContent=external&&usage.remaining!=null?usage.remaining+'/5 rimaste oggi':'';
   }
-  function reset(){
-    const group=active();
-    for (const id of ['team','opponent']) {
-      el(id).replaceChildren(new Option('Automatico',''));
-      group.teams.forEach(name=>el(id).add(new Option(name,name)));
+  function suggest(input){
+    const value=fold(input.value.trim());
+    const list=el('players');
+    list.replaceChildren();
+    for(const label of roster.keys()){
+      if(!value||fold(label).includes(value)) list.append(new Option(label,label));
+      if(list.children.length>=30) break;
     }
-    el('venue').value='all';
-    el('window').value='0';
-    el('topic').value='auto';
-    el('player').value='';
-    el('examples').replaceChildren();
-    const [a,b]=group.teams;
-    const samples=[
-      a && 'Come sta giocando '+a+' nelle ultime 5 gare? Mostra la forma.',
+  }
+  function profiles(){
+    roster=new Map();
+    const club=el('team').value;
+    for(const g of groups){
+      for(const [name,team,id] of g.players){
+        if(!club||team===club){
+          const label=name+' · '+team+' · '+g.league;
+          roster.set(roster.has(label)?label+' · '+id.slice(-5):label,id);
+        }
+      }
+    }
+    for (const id of ['player','player2']) el(id).value='';
+    el('players').replaceChildren();
+    el('coverage').textContent=[groups.length+' '+(groups.length===1?'campionato':'campionati'),
+      (club?1:groups.reduce((n,g)=>n+g.teams.length,0))+' squadre',number.format(roster.size)+' profili giocatore'].join(' · ');
+  }
+  function examples(){
+    const [a,b]=groups[0].teams;
+    const samples=kind==='players'?[
+      'Chi ha più tiri in porta ogni 90 minuti con almeno 450 minuti?',
+      'Quali calciatori hanno subito più falli nelle ultime 5 gare?',
+      'Classifica dei giocatori per xG in trasferta.',
+      'Chi ha più assist per gara?'
+    ]:[
       a && b && 'Confronta '+a+' e '+b+' sui tiri in porta fatti e subiti.',
-      a && 'Come cambiano gli xG di '+a+' tra casa e trasferta?',
-      'Quali giocatori hanno più assist?',
       'Quali squadre hanno subito più tiri in porta?',
-      'Quali sono i prossimi incroci sui tiri in porta?'
+      kind==='auto'&&'Quali giocatori hanno più assist ogni 90 minuti con almeno 450 minuti?',
+      'Quali sono i prossimi incroci sui tiri in porta?',
+      'Mostra la copertura dei dati.'
     ];
+    el('examples').replaceChildren();
     for (const question of samples.filter(Boolean)){
       const btn=document.createElement('button');
       btn.type='button';
@@ -58,6 +101,37 @@
       el('examples').append(btn);
     }
   }
+  function reset(){
+    groups=el('league').value==='all'?config.leagues.filter(g=>
+      !config.leagues.some(other=>other.league===g.league&&other.season>g.season))
+      :[config.leagues[Number(el('league').value)]];
+    const playerMode=kind==='players';
+    for (const btn of document.querySelectorAll('[data-kind]')) btn.setAttribute('aria-pressed',String(btn.dataset.kind===kind));
+    el('people').hidden=!playerMode;
+    el('opponent-label').hidden=playerMode;
+    el('min-label').hidden=!playerMode;
+    el('min_minutes').value='0';
+    el('topic').replaceChildren();
+    for (const [k,v] of Object.entries(config.topics)){
+      if (playerMode&&!['auto','player','scorers','coverage'].includes(k)) continue;
+      if (kind==='teams'&&['player','scorers'].includes(k)) continue;
+      el('topic').add(new Option(v,k));
+    }
+    el('metric').replaceChildren(new Option('Dalla domanda',''));
+    const metrics=config.metrics[kind]||{...config.metrics.teams,...config.metrics.players};
+    for (const [k,v] of Object.entries(metrics)) el('metric').add(new Option(v,k));
+    el('basis').replaceChildren(new Option('Dalla domanda','auto'),new Option('Totale','total'),new Option('Media per gara','mean'));
+    if (kind!=='teams') el('basis').add(new Option('Per 90 minuti','per90'));
+    const teams=[...new Set(groups.flatMap(g=>g.teams))].sort((a,b)=>a.localeCompare(b,'it'));
+    for (const id of ['team','opponent']) {
+      el(id).replaceChildren(new Option(id==='team'?'Tutte le squadre':'Dalla domanda',''));
+      for(const name of teams) el(id).add(new Option(name,name));
+    }
+    el('venue').value='all';
+    el('window').value='0';
+    profiles();
+    examples();
+  }
   function tableRow(tag,values){
     const row=document.createElement('tr');
     for (const value of values) {
@@ -68,32 +142,57 @@
     }
     return row;
   }
-  function show(question,{report:r,explanation:ai}){
-    const card=el('answer').content.firstElementChild.cloneNode(true);
-    const put=(selector,s)=>{card.querySelector(selector).textContent=s;};
-    put('.meta',[r.league,r.season,ai.model||'Archivio',ai.state==='cached'?'in cache':''].filter(Boolean).join(' · '));
-    put('h2',r.title);
-    put('.asked',question);
-    if (ai.answer) {
-      card.querySelector('.comment').hidden=false;
-      put('.comment',ai.answer);
+  function fillTable(table,data){
+    if (!data.rows.length) {table.hidden=true;return;}
+    table.createTHead().append(tableRow('th',data.columns));
+    const body=table.createTBody();
+    for (const row of data.rows) body.append(tableRow('td',row));
+  }
+  function show(question,{report,additional=[],explanation:ai},model){
+    const reports=report?[report,...additional]:[null];
+    const group=document.createElement('div');
+    for(const [index,r] of reports.entries()){
+      const card=el('answer').content.firstElementChild.cloneNode(true);
+      const put=(selector,s)=>{card.querySelector(selector).textContent=s;};
+      const states={done:'AI · '+ai.model,cached:'Cache · '+ai.model,failed:'Errore · '+ai.model,
+        clarify:'Da precisare · '+ai.model};
+      card.dataset.state=ai.state;
+      put('.meta',r?[r.league,r.season].filter(Boolean).join(' · '):'MyCombo AI');
+      put('.state',index?'Lettura '+(index+1)+' di '+reports.length:states[ai.state]||
+        (ai.calls?'Selezione · '+ai.model:'AI non chiamata'));
+      put('h2',r?.title||(ai.state==='clarify'?'Serve un dettaglio':'Analisi non completata'));
+      put('.asked',index?'':question);
+      if (ai.answer&&!index) {
+        card.querySelector('.comment').hidden=false;
+        put('.comment',ai.answer);
+      }
+      let note=messages[ai.state];
+      if(ai.state==='failed') note=(reasons[ai.reason]||reasons.invalid)+' Tentativo conteggiato, nessuna ripetizione automatica.';
+      if(ai.state==='limit') note=(limit(ai,model)||'Quota insufficiente.')+' Ripristino alle 00:00 UTC.';
+      if(ai.state==='local'&&usage.state!=='ready') note=messages[usage.state];
+      put('.notice',[index?'':note,r?.note].filter(Boolean).join(' '));
+      if(r) fillTable(card.querySelector('table'),r);
+      else card.querySelector('.scroll').hidden=true;
+      if(r?.detail?.rows.length){
+        card.querySelector('.detail').hidden=false;
+        put('.detail summary',r.detail.title);
+        fillTable(card.querySelector('.detail table'),r.detail);
+      }
+      const sizes=ai.sizes?.[index];
+      const context=sizes&&r?'Righe inviate al modello '+sizes[0]+'/'+r.rows.length+
+        (r.detail?.rows.length?' e '+sizes[1]+'/'+r.detail.rows.length+' di approfondimento':''):'';
+      const calls=ai.calls&&!index?ai.calls+' '+(ai.calls===1?'chiamata AI':'chiamate AI'):'';
+      put('footer',[r?'MyCombo · rev. '+r.revision:'',r?.latest?'Ultimo dato '+date(r.latest):'',
+        r?'— dato assente':'',calls,context,ai.answer&&r?'Verifica le cifre nella tabella.':''].filter(Boolean).join(' · '));
+      group.append(card);
     }
-    put('.notice',[r.note,messages[ai.state]].filter(Boolean).join(' '));
-    const table=card.querySelector('table');
-    if (r.rows.length) {
-      table.createTHead().append(tableRow('th',r.columns));
-      const body=table.createTBody();
-      for (const row of r.rows) body.append(tableRow('td',row));
-    } else table.hidden=true;
-    put('footer',['MyCombo · rev. '+r.revision,r.latest?'Ultimo dato '+date(r.latest):'',
-      '— dato assente',ai.answer?'Commento generato con AI, verifica i dati nella tabella.':''].filter(Boolean).join(' · '));
     const container=el('answers');
     container.before(el('message'));
-    container.after(el('examples'));
-    container.prepend(card);
+    container.after(el('suggestions'));
+    container.prepend(group);
     while (container.childElementCount>6) container.lastElementChild.remove();
-    card.scrollIntoView({block:'nearest'});
-    if (ai.remaining!=null) usage={...usage,remaining:ai.remaining};
+    group.scrollIntoView({block:'start'});
+    if (ai.remaining!=null) usage={...usage,remaining:ai.remaining,budget:ai.budget};
     info();
   }
   async function fetchJson(url,options){
@@ -104,39 +203,43 @@
   }
   el('analysis').onsubmit=async event=>{
     event.preventDefault();
-    if (running||!active()) return;
+    if (running||!groups.length) return;
     const question=el('question').value.trim().replace(/\s+/g,' ');
     if (question.length<3) return feedback('Scrivi una domanda.',true);
-    const {league,season}=active();
-    const params={question,league,season,last_n:Number(el('window').value)};
-    for (const id of ['topic','team','opponent','player','model','venue']) params[id]=el(id).value.trim();
+    const scope=el('league').value==='all'?{league:'all',season:''}:groups[0];
+    const params={question,kind,league:scope.league,season:scope.season,
+      last_n:Number(el('window').value),min_minutes:Number(el('min_minutes').value)};
+    for (const id of ['topic','team','opponent','player','player2','model','venue','metric','basis']) params[id]=el(id).value.trim();
+    for(const id of ['player','player2']) params[id]=roster.get(params[id])||params[id];
     running=el('send').disabled=true;
-    feedback('Analisi delle partite in archivio…');
+    feedback(params.model==='local'?'Analisi dell’archivio…':'Selezione dei dati e analisi con '+config.models[params.model]+'…');
     try {
       const result=await fetchJson('/api/ai/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(params)});
       feedback();
-      show(question,result);
+      show(question,result,params.model);
     } catch (e) { feedback(e.message,true); }
     finally { running=el('send').disabled=false; }
   };
   async function start(){
-    const config=await fetchJson('/api/ai/options');
-    catalog=config.leagues;
+    config=await fetchJson('/api/ai/options');
     usage=config.usage;
-    if (!catalog.length) throw new Error('Nessuna competizione disponibile.');
+    if (!config.leagues.length) throw new Error('Nessuna competizione disponibile.');
     el('revision').textContent='Archivio / rev. '+config.revision;
-    for (const [k,v] of Object.entries(config.topics)) el('topic').add(new Option(v,k));
-    catalog.forEach((g,i)=>el('league').add(new Option(g.league+' · '+g.season,String(i))));
-    const preferred=catalog.findLastIndex(g=>g.league==='Serie A');
-    if (preferred>=0) el('league').selectedIndex=preferred;
-    if (usage.state==='ready'){
-      for (const [name,label] of Object.entries(config.models)) el('model').add(new Option(label,name));
-      if (usage.remaining>0) el('model').value=usage.budget>=220?'qwen':usage.budget>=40?'glm':'local';
+    el('league').add(new Option('Tutti i campionati','all'));
+    config.leagues.forEach((g,i)=>el('league').add(new Option(g.league+' · '+g.season,String(i))));
+    for (const [name,label] of Object.entries(config.models)){
+      const opt=new Option(label,name);
+      opt.disabled=usage.state!=='ready';
+      el('model').add(opt);
     }
+    if (usage.state==='ready') el('model').value=usage.budget>=220?'qwen':'glm';
     el('model').onchange=info;
-    el('league').onchange=()=>{reset();el('question').value='';};
+    el('league').onchange=reset;
+    el('team').onchange=profiles;
+    for(const btn of document.querySelectorAll('[data-kind]')) btn.onclick=()=>{kind=btn.dataset.kind;reset();};
+    for (const id of ['player','player2']) el(id).oninput=el(id).onfocus=()=>suggest(el(id));
     el('reset').onclick=reset;
-    el('filters').open=window.innerWidth>850;
+    el('scope').open=usage.state!=='ready';
     reset();
     info();
     el('send').disabled=false;

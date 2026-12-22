@@ -1,6 +1,12 @@
 # MyCombo AI
 
-La pagina `/ai` richiede un account web Premium. Ogni domanda viene valutata separatamente. La modalità **Solo dati MyCombo** funziona senza account Cloudflare. Python interpreta i filtri e la domanda, interroga lo stesso archivio di sola lettura degli strumenti MCP e produce la tabella. Se una selezione è ambigua, scegli il tipo di analisi, la squadra o il calciatore nei filtri. Il riconoscimento automatico copre gli argomenti elencati nell'interfaccia.
+La pagina `/ai` richiede un account web Premium. Scrivi una domanda libera, anche su giocatori o squadre di campionati diversi. Ogni domanda è indipendente. I filtri e gli esempi sono facoltativi. Se non specifichi un campionato, la ricerca può includere l'ultima stagione disponibile di ciascuna lega.
+
+Con Qwen o GLM il modello legge la domanda e propone fino a tre operazioni in un unico messaggio JSON. Il backend convalida i parametri, risolve i profili e calcola le tabelle sulla stessa revisione dell'archivio. Se la selezione è ambigua, l'assistente può chiedere un chiarimento. Invia di nuovo la domanda completa con il dettaglio richiesto.
+
+Una seconda chiamata interpreta i risultati. La pagina riporta le tabelle, la copertura e quante righe ha visto il modello. Le classifiche mostrano fino a 25 profili. Il confronto tra gol e xG o tra assist e xA include lo scarto calcolato sulle sole gare con entrambi i dati. I modelli possono sbagliare i confronti o scegliere una statistica inadatta. Verifica le cifre nelle tabelle.
+
+In **Solo dati MyCombo** Python interpreta la domanda e i filtri con regole locali. Questa modalità funziona anche senza credenziali Cloudflare.
 
 ## Attivazione
 
@@ -12,10 +18,10 @@ La pagina `/ai` richiede un account web Premium. Ogni domanda viene valutata sep
 
 ## Quota e riservatezza
 
-I modelli ammessi sono [Qwen 3.8 27B](https://developers.cloudflare.com/workers-ai/models/qwen3.8-27b/) e [GLM-4.7-Flash](https://developers.cloudflare.com/workers-ai/models/glm-4.7-flash/). La scelta è manuale e ogni domanda richiede al massimo una chiamata. Sono previsti cinque tentativi esterni per account MyCombo al giorno UTC e un tetto applicativo di 9.000 unità stimate complessive. La prenotazione è atomica su PostgreSQL e precede la chiamata. Anche un errore può avere consumato risorse, quindi il tentativo resta conteggiato. Una seconda richiesta simultanea dello stesso account riceve soltanto la tabella.
+I modelli ammessi sono [Qwen 3.8 27B](https://developers.cloudflare.com/workers-ai/models/qwen3.8-27b/) e [GLM-4.7-Flash](https://developers.cloudflare.com/workers-ai/models/glm-4.7-flash/). Una domanda nuova richiede al massimo due chiamate e occupa un solo tentativo giornaliero. Una risposta in cache non genera chiamate. Sono previsti cinque tentativi esterni per account MyCombo al giorno UTC e un tetto applicativo di 9.000 unità stimate complessive. La prenotazione è atomica su PostgreSQL e precede la chiamata. Anche un errore può avere consumato risorse, quindi il tentativo resta conteggiato. Una seconda richiesta simultanea dello stesso account può ricevere solo i dati elaborati in locale.
 
-Il limite è una stima prudenziale di 220 unità per Qwen e 40 per GLM, basata su un massimo di 2.200 byte di contenuto in ingresso e 320 o 512 token di completamento. Le unità effettive sono misurate da Cloudflare. Verifica periodicamente [tariffe e disponibilità](https://developers.cloudflare.com/workers-ai/platform/pricing/). Il piano gratuito dell'account è il limite effettivo contro la fatturazione.
+Il server riserva 220 unità per Qwen e 40 per GLM per l'intera domanda. Dopo la prima chiamata riduce il budget della seconda in base al consumo comunicato dal servizio, con una stima cautelativa se il consumo manca. Le unità effettive sono misurate da Cloudflare. Verifica periodicamente [tariffe e disponibilità](https://developers.cloudflare.com/workers-ai/platform/pricing/). Il piano gratuito dell'account è il limite effettivo contro la fatturazione.
 
-Cloudflare riceve la domanda, le istruzioni e una selezione ridotta dei dati sportivi. Evita informazioni personali e credenziali. Le richieste su indisponibilità e quote storiche restano locali. Il modello non dispone di strumenti, SQL, credenziali del database o accesso ai feed. Verifica sempre le cifre nella tabella. La risposta viene mostrata come testo.
+Cloudflare riceve la domanda, i filtri, le istruzioni e una selezione ridotta dei dati sportivi. Evita informazioni personali e credenziali. Le richieste su indisponibilità e quote storiche restano locali. Il modello può scegliere solo letture consentite. Non riceve SQL, credenziali del database o accesso ai feed. La risposta viene mostrata come testo.
 
-La cache su Supabase è separata per utente, modello, domanda e revisione. Conserva l'impronta della richiesta e il commento per il riuso entro 15 minuti. La successiva verifica della quota elimina i commenti scaduti e i record dei giorni UTC precedenti. Il browser mantiene fino a sei risultati nella pagina corrente. Una nuova domanda non invia la conversazione precedente.
+La cache su Supabase è separata per utente, modello, domanda e revisione. Conserva l'impronta della richiesta, il piano di lettura con i parametri sportivi e il commento per il riuso entro 15 minuti. La successiva verifica della quota elimina i commenti scaduti e i record dei giorni UTC precedenti. Il browser mantiene fino a sei risultati nella pagina corrente. Una nuova domanda non invia la conversazione precedente.

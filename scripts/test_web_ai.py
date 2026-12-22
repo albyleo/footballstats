@@ -82,6 +82,36 @@ class AnalysisTests(unittest.TestCase):
                 self.assertEqual(client.post(ASK,json=QUERY).status_code,403)
             llm.assert_not_called()
 
+    def test_across_leagues_player_rankings_and_identical_surnames(self):
+        s=self.snapshot
+        s['teams'].append(dict(s['teams'][0],league='La Liga',id=10,team='Real Madrid',fixture='b'))
+        s['players'].append(dict(s['players'][0],name='Kylian Mbappé-Lottin',id=10,team='Real Madrid',
+                                 fixture='b',league='La Liga',stats={'goals':3,'xg':2.1},minutes=90))
+        s['players'].append(dict(s['players'][0],name='Ethan Mbappé',team='Lazio',id=15,stats={'goals':0}))
+        groups=ai_analysis.catalog(s)
+        self.assertEqual(len(groups),2)
+        with self.assertRaisesRegex(mcp_analytics.SelectionError,'suggerimenti'):
+            ai_analysis.analyze(dict(question='Quanto ha segnato Mbappe?'),s)
+        comparison=ai_analysis.analyze(dict(question='Confronta Kylian Mbappe e Rossi per 90 minuti'),s)
+        self.assertEqual(comparison['tool'],'compare_players')
+        self.assertEqual(comparison['rows'][0],['Gol',3,1,2,1])
+        res=ai_analysis.analyze(dict(question='Quali calciatori segnano di più ogni 90 minuti?',league='all'),s)
+        self.assertEqual([row[5] for row in res['rows']],[3,2,0])
+        by_lg=ai_analysis.analyze(dict(question='Classifica dei giocatori per xG',league='all'),s)
+        self.assertEqual(len(by_lg['rows']),1)
+        self.assertEqual([r[3] for r in by_lg['detail']['rows']],[1,0])
+        for g in groups:
+            for name,team,key in g['players']:
+                report=ai_analysis.analyze(dict(question='Profilo',player=key),s)
+                self.assertEqual(report['title'],name+' · '+team)
+
+    def test_selected_reads_with_paired_metrics_and_league_filter(self):
+        self.snapshot['players'][0]['stats']['xg']=0.4
+        read=dict(topic='scorers',metric='xg',secondary='goals',leagues=['Serie A'],basis='per90')
+        plan=ai.ai_planner.parse('```json\n'+json.dumps({'reads':[read]})+'\n```')
+        report,=ai.ai_planner.run(plan,{},self.snapshot)
+        self.assertEqual(report['rows'][0][5:],[0.8,45,2,1,-1.2,1])
+
     def test_no_inference_without_permission(self):
         with (TestClient(webapp.app,base_url=ORIGIN) as client,patch.object(webapp.web_auth,'site',return_value=(None,ORIGIN,'test')),
               patch.object(webapp.web_auth,'query',return_value=403) as db,patch.object(webapp.web_ai,'build') as build):
@@ -95,43 +125,117 @@ class AnalysisTests(unittest.TestCase):
 
 class WorkersTests(unittest.TestCase):
     def setUp(self):
-        self.report=dict(title='test',league='Serie A',season='2026/2027',latest=None,columns=['Gol'],
-                         rows=[[1]],note='',revision=12,extra='MUST NOT LEAVE')
+        self.enterContext(patch.object(mcp_analytics,'_current',None))
+        self.snapshot=sample()
         self.enterContext(patch.object(ai,'credentials',return_value=CREDS))
         self.db=self.enterContext(patch.object(ai.web_auth,'query'))
         self.llm=self.enterContext(patch.object(ai,'complete'))
+        self.plan={'reads':[dict(topic='player',player='Rossi')]}
+        self.llm.side_effect=self.generate
 
-    def test_cache_limits_and_fail_closed(self):
-        for state in ('limit','busy','denied','cached','unknown'):
-            self.db.return_value=dict(state=state,answer='In cache')
-            result=ai.explain('session','glm','Domanda',self.report)
-            self.assertEqual(result['state'],'unavailable' if state=='unknown' else state)
+    def generate(self,config,model,chat,**kwargs):
+        if kwargs.get('planning'):
+            kwargs['usage'].update(prompt_tokens=480,completion_tokens=65)
+            return json.dumps(self.plan)
+        return 'Commento'
+
+    def ask(self,question='Come incide nel gioco?',model='glm',**filters):
+        return ai.assistance('session',dict(model=model,question=question,**filters),self.snapshot)
+
+    def reserve(self):
+        self.db.side_effect=[dict(state='reserved',ticket=2,remaining=4),True]
+
+    def test_limits_and_fail_closed(self):
+        for state in ('limit','busy','denied','unknown'):
+            self.db.return_value=dict(state=state)
+            self.assertEqual(self.ask()['explanation']['state'],'unavailable' if state=='unknown' else state)
         self.db.side_effect=RuntimeError('sensitive')
-        self.assertEqual(ai.explain('session','glm','Domanda',self.report)['state'],'unavailable')
+        self.assertEqual(self.ask()['explanation']['state'],'unavailable')
         self.llm.assert_not_called()
 
-    def test_data_minimization(self):
-        for model,q in [('local','Roma'),('glm','Email test@example.org'),('qwen','secret')]:
-            ai.explain('session',model,q,self.report)
+    def test_no_external_private_content(self):
+        for model,q in [('local','Roma'),('glm','Email test@example.org'),('qwen','secret'),
+                        ('glm','Infortuni della Roma'),('glm','Quote storiche della Roma')]:
+            self.ask(q,model)
         self.llm.assert_not_called()
         self.db.assert_not_called()
-        self.db.side_effect=[dict(state='reserved',ticket=2,remaining=4),True]
-        self.llm.return_value='Commento'
-        self.report['rows']=[['x'*240]]*13
-        result=ai.explain('session','glm','Domanda',self.report)
-        self.assertEqual(result['answer'],'Commento')
-        chat=self.llm.call_args.args[2]
-        self.assertLessEqual(sum(len(m['content'].encode()) for m in chat),ai.MAX_INPUT_BYTES)
-        self.assertNotIn('MUST NOT LEAVE',str(chat))
-        self.assertNotIn('session',str(chat))
-        self.assertNotIn('ticket',result)
+
+    def test_model_selects_reads_before_any_keyword_routing_and_cache_replays(self):
+        self.reserve()
+        self.snapshot['extra']='MUST NOT LEAVE'
+        self.plan['reads'].append(dict(topic='form',team='Roma',last_n=7))
+        with patch.object(ai_analysis,'infer_topic',side_effect=AssertionError('keyword routing')):
+            data=self.ask()
+        self.assertEqual(data['report']['tool'],'get_player_stats')
+        self.assertEqual(data['additional'][0]['tool'],'get_recent_form')
+        self.assertEqual(data['explanation']['answer'],'Commento')
+        self.assertNotIn('ticket',data['explanation'])
+        self.assertEqual(self.llm.call_count,2)
+        first,last=self.llm.call_args_list
+        self.assertTrue(first.kwargs['planning'])
+        self.assertNotIn('Rossi',str(first.args[2]))
+        self.assertIn('Rossi',str(last.args[2]))
+        self.assertNotIn('MUST NOT LEAVE',str(self.llm.call_args_list))
+        self.assertNotIn('session',str(self.llm.call_args_list))
+        self.assertEqual(len(json.loads(last.args[2][1]['content'])['tables']),2)
+        stored=self.db.call_args.args[1][-1]
+        self.assertNotIn('Come incide',stored)
+        self.db.side_effect=[dict(state='cached',answer=stored)]
+        again=self.ask()
+        self.assertEqual(again['explanation']['state'],'cached')
+        self.assertEqual(again['report'],data['report'])
+        self.assertEqual(again['explanation']['calls'],0)
+        self.assertEqual(self.llm.call_count,2)
+
+    def test_invalid_plan_no_execution(self):
+        for read in [{'topic':'sql'},{'topic':'player','url':'other'},{'topic':'team','sql':'select'},
+                     {'topic':'team','last_n':2000},{'topic':'team','ascending':'yes'},
+                     {'topic':'odds'},{'topic':'availability'},{'topic':'auto'}]:
+            self.reserve()
+            self.plan={'reads':[read]}
+            self.assertEqual(self.ask()['explanation']['reason'],'plan')
+            self.assertEqual(self.db.call_args.args[1],['session',2,None])
+        self.assertEqual(self.llm.call_count,8)
+
+    def test_empty_missing_and_ambiguity(self):
+        self.reserve()
+        self.plan=dict(reads=[dict(topic='scorers',metric='xa')])
+        self.assertEqual(self.ask()['explanation']['state'],'empty')
+        self.reserve()
+        self.plan=dict(clarify='Quale stagione?')
+        self.assertEqual(self.ask()['explanation']['state'],'clarify')
+        self.assertEqual(self.llm.call_count,2)
 
     def test_failure_no_retries(self):
-        self.db.side_effect=[dict(state='reserved',ticket=4),True]
+        self.reserve()
         self.llm.side_effect=TimeoutError('sensitive')
-        self.assertEqual(ai.explain('session','qwen','Domanda',self.report)['state'],'failed')
+        explanation=self.ask()['explanation']
+        self.assertEqual(explanation['state'],'failed')
+        self.assertEqual(explanation['reason'],'timeout')
         self.llm.assert_called_once()
-        self.assertEqual(self.db.call_args.args[1],['session',4,None])
+        self.assertEqual(self.db.call_args.args[1],['session',2,None])
+
+    def test_usage_bounded_for_both_calls(self):
+        for model,(inp,out,reserved) in ai.PRICES.items():
+            self.reserve()
+            self.ask('Parlami di Rossi.',model)
+            first,last=self.llm.call_args_list[-2:]
+            self.assertLessEqual(ai.byte_count(first.args[2]),ai.PLAN_BYTES)
+            self.assertLessEqual(ai.byte_count(last.args[2]),ai.INPUT_BYTES[model])
+            self.assertLessEqual((480+ai.byte_count(last.args[2])+96)*inp+(65+last.kwargs['maximum'])*out,
+                                 reserved*1e6)
+        self.assertEqual(ai.evidence_row(['Gol',0,1,None,0],['Metrica','A','Gare','B','Gare']),
+                         ['Gol',0,1,'ND','ND'])
+
+    def test_web_route_free_question_and_no_implicit_retry(self):
+        with (dashboard_client(webapp.app) as client,
+              patch.object(ai.web_auth,'query',side_effect=[200,dict(state='reserved',ticket=2),True]),
+              patch.object(webapp.cloud_store.SNAPSHOTS,'get',return_value=self.snapshot)):
+            res=client.post(ASK,json={'question':'Quale contributo ha dato Rossi?', 'model':'glm'})
+            self.assertEqual(res.status_code,200)
+            self.assertEqual(res.json()['explanation']['calls'],2)
+            self.assertEqual(res.json()['report']['tool'],'get_player_stats')
+            self.assertEqual(self.llm.call_count,2)
 
 
 class CloudTransportTests(unittest.TestCase):
@@ -151,6 +255,17 @@ class CloudTransportTests(unittest.TestCase):
             self.assertEqual(body['model'],model)
             self.assertEqual(body['max_completion_tokens'],cap)
             self.assertNotIn(TOKEN,str(body))
-        for code in (302,401,429,503):
+        for code,reason in [(302,'provider'),(401,'credentials'),(403,'credentials'),
+                            (429,'throttled'),(503,'provider')]:
             res.status=code
-            self.assertIsNone(ai.complete(CREDS,'glm',[]))
+            with self.assertRaisesRegex(ai.ModelError,reason):
+                ai.complete(CREDS,'glm',[])
+        res.status=200
+        res.read.return_value=b'{"choices":[{"finish_reason":"length"}]}'
+        with self.assertRaisesRegex(ai.ModelError,'length'):
+            ai.complete(CREDS,'glm',[])
+        res.read.return_value=b'{"choices":[{"finish_reason":"length","message":{"content":"Prima frase. Seconda incom"}}]}'
+        partial=ai.complete(CREDS,'glm',[])
+        self.assertIn('Prima frase.',partial)
+        self.assertIn('parziale',partial)
+        self.assertNotIn('Seconda',partial)

@@ -70,6 +70,17 @@ class Archive:
                 index[r['league'],r['season']].append(r)
 
     @cached_property
+    def player_profiles(self):
+        """Group appearances once per revision, keeping club transfers separate."""
+        profiles = {}
+        for scope, rows in self.players.items():
+            groups = defaultdict(list)
+            for row in rows:
+                groups[identity(row, 'players')].append(row)
+            profiles[scope] = dict(groups)
+        return profiles
+
+    @cached_property
     def calendar(self):
         fixtures = upcoming.reconcile(self.raw.get('upcoming',[]),
                                       (self.raw.get('forecast') or {}).get('calendar'))

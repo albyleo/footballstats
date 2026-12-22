@@ -1,10 +1,11 @@
-"""Build auditable evidence locally. The model never chooses SQL, tools or URLs."""
+"""Local read-only analytics for both manual selections and validated AI requests."""
 from collections import defaultdict
 from html import unescape
 import re
 import unicodedata
 
 import mcp_analytics as analytics
+import premium_stats
 from mcp_analytics import SelectionError
 from public_report import public_report
 
@@ -29,9 +30,14 @@ VENUES = {'all':'Tutti i campi','home':'Casa','away':'Trasferta'}
 
 def catalog(snapshot):
     archive = analytics.archive_for(snapshot)
-    return public_report([dict(league=lg,season=s,teams=sorted({r['team'] for r in rows}),
-                               latest=rows[-1]['date'])
-                          for (lg,s),rows in sorted(archive.teams.items()) if rows])
+    result = []
+    for scope, rows in sorted(archive.teams.items()):
+        players = archive.player_profiles.get(scope, {})
+        result.append(dict(
+            league=scope[0], season=scope[1], teams=sorted({r['team'] for r in rows}),
+            latest=rows[-1]['date'], players=sorted(
+                [[g[-1]['name'], g[-1]['team'], key] for key, g in players.items()])))
+    return public_report(result)
 
 
 def words(text):
@@ -39,7 +45,7 @@ def words(text):
     return ' '.join(re.findall(r'[a-z0-9]+',''.join(c for c in folded if not unicodedata.combining(c))))
 
 
-def mentioned(text,options):
+def mentioned(text, options):
     found = []
     for label in sorted(set(options),key=lambda x:(-len(x),x)):
         term = words(label)
@@ -52,15 +58,88 @@ def mentioned(text,options):
     return [label for _,_,label in sorted(found)]
 
 
-def infer_topic(text,clubs,player):
-    if player:
-        return 'player'
-    if re.search(r'\b(classifica|top|chi|quali squadre|quali giocatori|quale squadra|quale giocatore)\b',text) and not re.search(
-            r'\b(elo|prossim\w*|avversari\w*|assent\w*|infortun\w*|incroci|contro)\b',text):
-        if re.search(r'giocator|calciator|marcator|bomber|assist|capocannonier',text):
-            return 'scorers'
-        if not clubs:
-            return 'ranking'
+METRICS = (
+    (r'tiri in porta (?:subiti|concessi)|(?:subit|subisc|concess|conced).*tiri in porta','shots-on-target-conceded'),
+    (r'tiri in porta|tira.*in porta|tiri nello specchio','shots-on-target'),
+    (r'tiri (?:subiti|concessi)','shots-conceded'), (r'\btir[iao]\b','shots-total'),
+    (r'gol subiti|subisc.*gol|reti subite','goals-conceded'), (r'primo tempo|1 tempo','first-half-goals'),
+    (r'\bxga\b','xga'), (r'\bxgd\b','xgd'), (r'\bnpxg\b','npxg'),
+    (r'xg ?chain','xg-chain'), (r'xg ?buildup','xg-buildup'), (r'passaggi chiave|key passes','key-passes'),
+    (r'\bxg\b|expected goals','xg'), (r'\bxa\b','xa'), (r'assist','assists'),
+    (r'giall|ammoni','yellowcards'), (r'falli subiti|subisc.*falli|falli ricevuti','fouls-drawn'),
+    (r'falli','fouls'), (r'corner|angolo','corners'), (r'gol|reti|segn|marcator|capocannonier','goals'),
+)
+PLAYER_HINT = r'giocator|calciator|marcator|bomber|capocannonier|attaccant|per 90|ogni 90'
+RANK_HINT = r'\b(classifica|top|chi|quali|quale|miglior\w*|peggior\w*|piu|meno|leader)\b'
+
+
+def scopes_for(data, archive, text):
+    leagues = {lg for lg,_ in archive.teams}
+    named = mentioned(text, leagues)
+    requested = data.get('league','')
+    explicit = re.search(r'\b\d{4}/\d{4}\b', data['question'])
+    season = explicit.group() if explicit else ''
+    if not named and requested and requested!='all' and not re.search(r'tutt[ei] (?:i |le )?(?:campionati|leghe)', text):
+        named = [analytics.resolve(requested, leagues)]
+    scopes = []
+    for lg in sorted(named or leagues):
+        seasons = {s for name,s in archive.teams if name==lg}
+        selected = season or (data.get('season') if lg==requested else '')
+        if selected and selected not in seasons:
+            if len(named)==1:
+                raise SelectionError('Stagione non disponibile per questo campionato.')
+            continue
+        scopes.append((lg, selected or max(seasons)))
+    if not scopes:
+        raise SelectionError('Nessuna competizione per questa stagione.')
+    return scopes
+
+
+def profile_matches(archive, scopes, clubs, data, text):
+    profiles = {key: (scope, group) for scope in scopes
+                for key, group in archive.player_profiles.get(scope, {}).items()
+                if not clubs or group[-1]['team'] in clubs}
+    # IDs from the selector must belong to the requested archive scope.
+    names = {key: words(group[-1]['name']) for key, (_,group) in profiles.items()}
+    terms = [v.strip() for v in (data.get('player',''), data.get('player2','')) if v.strip()]
+    if not terms:
+        # Only match complete names and distinctive surnames, never substrings of the question.
+        banned = {'forma','casa','porta','campo','squadra','media','dati','tiri','rossi','gol','gialli',
+                  'assist','punte','anni','campionato','partite','stagione','primo','tempo','minuti',
+                  'calcio','reale','premier','liga','serie','sport','real','city','united','villa'}
+        excluded = {w for name in [*clubs,*(lg for lg,_ in scopes)] for w in words(name).split()}
+        tokens = set(text.split()) - excluded
+        labels = {name for name in names.values() if len(name)>2 and name not in excluded
+                  and name.split()[0] in tokens and (name not in banned or name=='rossi' and 'cartellini' not in text)}
+        # A player may be stored with an additional surname or suffix.
+        labels.update(' '.join(name.split()[:i]) for name in names.values()
+                      if name and name.split()[0] in tokens for i in range(2,len(name.split())))
+        labels.update(w for name in names.values() for w in name.split()[1:]
+                      if w in tokens and len(w)>=4 and w not in banned)
+        terms = mentioned(text, labels)
+    if len(terms)>2:
+        raise SelectionError('Per confrontare due calciatori, selezionali nei campi dedicati.')
+    found = []
+    for term in terms:
+        needle = words(term)
+        matches = [term] if term in profiles else [key for key, name in names.items() if name==needle]
+        if not matches and len(needle)>=2:
+            matches = [key for key, name in names.items() if ' '+needle+' ' in ' '+name+' ']
+            if not matches and len(needle)>=4:
+                matches = [key for key, name in names.items() if needle in name]
+        if not matches:
+            raise SelectionError('Giocatore non trovato. Controlla campionato e squadra o usa i suggerimenti.')
+        if len(matches)>1:
+            candidates = [profiles[k][1][-1] for k in matches[:5]]
+            raise SelectionError('Scegli il giocatore dai suggerimenti. '+', '.join(
+                r['name']+' ('+r['team']+')' for r in candidates))
+        found.append(profiles[matches[0]])
+    if len(found)==2 and found[0][1] is found[1][1]:
+        raise SelectionError('Scegli due giocatori diversi.')
+    return found
+
+
+def infer_topic(text,clubs):
     for pattern,topic in [
         (r'copertura|aggiornat|dati mancanti','coverage'),
         (r'infortun|indisponibil|assenz|squalific','availability'),
@@ -72,7 +151,9 @@ def infer_topic(text,clubs,player):
     ]:
         if re.search(pattern,text):
             return topic
-    if len(clubs)>1 or 'confronta' in text and 'trasferta' not in text:
+    if not clubs and re.search(RANK_HINT,text):
+        return 'ranking'
+    if len(clubs)>1:
         return 'compare'
     if 'casa' in text and 'trasfert' in text:
         return 'split'
@@ -81,25 +162,43 @@ def infer_topic(text,clubs,player):
     return 'team'
 
 
-def resolve_request(data,archive):
-    if not isinstance(data,dict):
-        raise SelectionError('Richiesta non valida.')
-    keys = ('league','season','team','opponent','player','topic','venue','model','question','last_n')
-    if set(data)-set(keys):
+def validate_request(data):
+    keys = {'league','season','team','opponent','player','player2','kind','topic','venue',
+            'model','question','metric','basis','last_n','min_minutes'}
+    if not isinstance(data,dict) or set(data)-keys:
         raise SelectionError('Parametri non validi.')
-    for key in keys[:-1]:
+    for key in keys-{'last_n','min_minutes'}:
         value = data.get(key,'')
         if not isinstance(value,str) or len(value)>(360 if key=='question' else 96) or not value.isprintable():
             raise SelectionError('Controlla i filtri e la domanda.')
     question = data.get('question','').strip()
     if len(question)<3:
         raise SelectionError('Scrivi la domanda da analizzare.')
-    text = words(question)
     topic = data.get('topic','auto')
+    kind = data.get('kind','auto')
     venue = data.get('venue','all')
     n = data.get('last_n',0)
-    if topic not in TOPICS or venue not in VENUES or type(n)!=int or n not in (0,5,10,20):
+    minimum = data.get('min_minutes',0)
+    basis = data.get('basis','auto')
+    metric = data.get('metric','')
+    if (topic not in TOPICS or venue not in VENUES or type(n)!=int or not 0<=n<=38
+            or kind not in ('auto','teams','players') or basis not in ('auto','total','mean','per90')
+            or type(minimum)!=int or not 0<=minimum<=6000 or metric and metric not in LABELS):
         raise SelectionError('Selezione non disponibile.')
+    return question
+
+
+def resolve_request(data, archive, *, plan=None):
+    question = validate_request(data)
+    # Planned reads use typed arguments. Only the local-only UI uses keyword routing.
+    text = words(question) if plan is None else ''
+    topic = data.get('topic','auto')
+    kind = data.get('kind','auto')
+    venue = data.get('venue','all')
+    n = data.get('last_n',0)
+    minimum = data.get('min_minutes',0)
+    basis = data.get('basis','auto')
+    metric = data.get('metric','')
     match = re.search(r'\bultim[ei] (\d+)\b',text)
     if match:
         n = int(match[1])
@@ -109,147 +208,272 @@ def resolve_request(data,archive):
         venue = 'away'
     elif 'in casa' in text and 'trasfert' not in text:
         venue = 'home'
-    leagues = {lg for lg,_ in archive.teams}
-    named = mentioned(text,leagues)
-    if len(named)>1:
-        raise SelectionError('Scegli un solo campionato per volta.')
-    league = named[0] if named else data.get('league')
-    if league not in leagues:
-        raise SelectionError('Seleziona un campionato disponibile.')
-    seasons = {s for lg,s in archive.teams if lg==league}
-    season = data.get('season') if data.get('league')==league else ''
-    explicit = re.search(r'\b\d{4}/\d{4}\b',question)
-    season = analytics.resolve(explicit.group() if explicit else season or max(seasons),seasons)
-    teams = {r['team'] for r in archive.teams[league,season]}
-    clubs = mentioned(text,teams)
+    if basis=='auto':
+        basis = 'per90' if re.search(r'\b(per|ogni|su) 90\b',text) else 'mean' if re.search(r'media|per gara|a partita',text) else 'total'
+    if not metric:
+        metric = next((key for pattern,key in METRICS if re.search(pattern,text)), '')
+    if m:=re.search(r'\b(?:almeno|minimo) (\d{1,4}) min',text):
+        minimum = int(m[1])
+
+    scopes = scopes_for(data,archive,text)
+    if plan and plan.get('leagues'):
+        selected = {analytics.resolve(lg,(name for name,_ in scopes)) for lg in plan['leagues']}
+        scopes = [scope for scope in scopes if scope[0] in selected]
+    teams = {r['team'] for scope in scopes for r in archive.teams[scope]}
+    clubs = mentioned(text.replace('manchester city','man city').replace('manchester united','man united'),teams)
     for key in ('team','opponent'):
         selected = data.get(key)
-        if selected and selected not in clubs and league==data.get('league'):
-            clubs.append(analytics.resolve(selected,teams))
+        if selected and selected not in clubs:
+            aliases = {'manchester city':'Man City','manchester united':'Man United',
+                       'inter milan':'Inter','ac milan':'Milan','atletico madrid':'Ath Madrid'}
+            clubs.append(analytics.resolve(aliases.get(words(selected),selected),teams))
     if len(clubs)>2:
         raise SelectionError('Seleziona al massimo due squadre.')
-    player = data.get('player','').strip()
-    if not player and topic in ('auto','player'):
-        names = {r['name'] for r in archive.players.get((league,season),[])
-                 if not clubs or r['team'] in clubs}
-        candidates = mentioned(text,names)
-        if not candidates and (topic=='player' or not clubs or re.search(r'\b(giocatore|calciatore|assist|minuti)\b',text)):
-            # Compound surnames may be catalogued with a hyphen or a second surname.
-            tokens = {word for name in names for word in words(name).split()[1:] if len(word)>=4}
-            candidates = mentioned(text,tokens-{'forma','casa','porta','campo','squadra','media','dati','tiri'})
-        candidates = [p for p in candidates if words(p) not in {words(c) for c in clubs}]
-        if len(candidates)==1:
-            player=candidates[0]
-        elif len(candidates)>1 and not clubs:
-            raise SelectionError('Indica un solo calciatore nel campo Giocatore.')
+    players = []
+    specific = data.get('player') or data.get('player2')
+    sensitive = re.search(r'infortun|indisponibil|assenz|squalific|quote storiche',text)
+    if topic=='player' or topic=='auto' and not sensitive and kind!='teams' and (
+            specific or kind=='players' or not re.search(r'\b(squadre|club|campionati|classifica|incroci|partite in calendario)\b',text)):
+        # When a player is explicitly selected, only use the explicit club filter.
+        filters = [data['team']] if data.get('team') else []
+        players = profile_matches(archive,scopes,filters if specific else clubs,data,text)
     if topic=='auto':
-        topic = infer_topic(text,clubs,player)
-    if topic=='player' and not player:
-        raise SelectionError('Inserisci il nome del calciatore nel campo Giocatore.')
+        player_intent = kind=='players' or kind=='auto' and (
+            re.search(PLAYER_HINT,text) or metric in set(analytics.PLAYER)-set(analytics.TEAM) or minimum or basis=='per90')
+        if sensitive:
+            topic=infer_topic(text,clubs)
+        elif players:
+            topic='player'
+        elif player_intent:
+            topic='scorers'
+        else:
+            topic=infer_topic(text,clubs)
+            if not clubs and metric and topic in ('team','xg','compare','split'):
+                topic='ranking'
+            if not clubs and topic=='team' and re.search(r'campionat|panoramica|riepilogo|leghe',text):
+                topic='coverage'
+    if topic=='player' and not players:
+        raise SelectionError('Scegli un calciatore dai suggerimenti o scrivi il nome completo.')
     if topic=='compare' and len(clubs)!=2:
         raise SelectionError('Per il confronto scegli due squadre diverse.')
-    if topic in ('team','compare','form','split','xg','availability','forecast') and not clubs:
-        raise SelectionError('Seleziona la squadra o scrivi il nome completo nella domanda.')
-    if topic=='form' and n==20:
-        raise SelectionError('Per la forma recente scegli 5 o 10 gare.')
-    return dict(league=league,season=season,team=clubs[0] if clubs else '',opponent=clubs[1] if len(clubs)>1 else '',
-                player=player,venue=venue,last_n=n,topic=topic)
+    if topic in ('team','form','split','xg','availability','forecast') and not clubs:
+        raise SelectionError('Indica una squadra oppure seleziona una classifica per confrontare i campionati.')
+    if topic in ('ranking','scorers'):
+        if clubs:
+            scopes = list(dict.fromkeys(club_scope(archive,scopes,club) for club in clubs))
+        if not metric:
+            metric='goals'
+        if metric not in (analytics.PLAYER if topic=='scorers' else analytics.TEAM):
+            raise SelectionError('Questa metrica non è disponibile per il tipo di classifica scelto.')
+        if topic=='ranking' and (basis=='per90' or minimum):
+            raise SelectionError('Minuti e valori per 90′ si applicano ai calciatori.')
+    return dict(scopes=scopes,clubs=clubs,players=players,venue=venue,last_n=n,topic=topic,
+                metric=metric,basis=basis,minimum=minimum,secondary=(plan or {}).get('secondary'),
+                ascending=plan.get('ascending',False) if plan else 'meno' in text.split(),
+                split=plan.get('split',False) if plan else 'casa' in text and 'trasfert' in text)
 
 
-def ranking(question,archive,options):
-    text=words(question)
-    is_player=options['topic']=='scorers'
-    metric=None
-    for pattern,key in [
-        (r'tiri in porta (?:subiti|concessi)|(?:subit|subisc|concess|conced).*tiri in porta','shots-on-target-conceded'),
-        (r'tiri in porta|tira.*in porta','shots-on-target'),(r'tiri (?:subiti|concessi)','shots-conceded'),
-        (r'\btir[ia]\b','shots-total'),(r'gol subiti|subisce.*gol','goals-conceded'),
-        (r'primo tempo|1 tempo','first-half-goals'),(r'\bxga\b','xga'),(r'\bxgd\b','xgd'),
-        (r'\bxg\b','xg'),(r'\bxa\b','xa'),(r'assist','assists'),(r'giall|ammoni','yellowcards'),
-        (r'falli subiti','fouls-drawn'),(r'falli','fouls'),(r'corner|angolo','corners'),
-        (r'gol|reti|segn|marcator|capocannonier','goals')]:
-        if re.search(pattern,text):
-            metric=key
-            break
-    if metric not in (analytics.PLAYER if is_player else analytics.TEAM):
-        raise SelectionError('Indica una statistica disponibile, ad esempio gol, tiri in porta o gialli.')
-    scope=options['league'],options['season']
-    groups=defaultdict(list)
-    source=(archive.players if is_player else archive.teams).get(scope,[])
-    for row in source:
-        if is_player and options['team'] and options['team']!=row['team']:
-            continue
-        group=analytics.identity(row,'players') if is_player else row['team']
-        groups[group].append(row)
-    values=[]
-    for group in groups.values():
-        selected=analytics.select(group,options['venue'],options['last_n'])
-        stat=analytics.metrics(selected,[metric])[metric]
-        if stat['covered']:
-            label=group[0]['name']+' · '+group[0]['team'] if is_player else group[0]['team']
-            values.append([label,stat['total'],stat['mean'],stat['covered'],len(selected)])
-    order=2 if 'media' in text else 1
-    sign=1 if 'meno' in text else -1
-    values.sort(key=lambda row:(sign*row[order],-row[3],row[0]))
-    note='Ordine per '+('media' if order==2 else 'totale')+' · '+VENUES[options['venue']]
+def scope_label(scopes):
+    names = [lg for lg,_ in scopes]
+    seasons = {s for _,s in scopes}
+    return dict(league=' · '.join(names) if len(names)<=2 else f'{len(names)} campionati',
+                season=next(iter(seasons)) if len(seasons)==1 else 'Stagioni diverse')
+
+
+def ranking(archive, options):
+    is_player = options['topic']=='scorers'
+    metric, basis, scopes = (options[k] for k in ('metric','basis','scopes'))
+    sign = 1 if options['ascending'] else -1
+    secondary = options.get('secondary')
+    difference = {metric,secondary} in ({'goals','xg'},{'assists','xa'})
+    multi = len(scopes)>1
+    values, breakdown, dates = [], [], []
+    for scope in scopes:
+        groups = defaultdict(list)
+        if is_player:
+            groups = archive.player_profiles.get(scope,{})
+        else:
+            for row in archive.teams[scope]:
+                groups[row['team']].append(row)
+        candidates, eligible, latest = 0, [], None
+        for group in groups.values():
+            if options['clubs'] and group[-1]['team'] not in options['clubs']:
+                continue
+            candidates+=1
+            selected = analytics.select(group,options['venue'],options['last_n'])
+            stat = analytics.metrics(selected,[metric],is_player)[metric]
+            if stat[basis] is None or stat.get('covered_minutes',0)<options['minimum']:
+                continue
+            label = group[-1]['name']+' · '+group[-1]['team'] if is_player else group[-1]['team']
+            row = [label,stat['total'],stat['mean'],stat['covered'],len(selected)]
+            if is_player:
+                row.extend([stat['per90'],stat['covered_minutes']])
+            if secondary:
+                extra=analytics.metrics(selected,[secondary],is_player)[secondary]
+                row.extend([extra[basis],extra['covered']])
+                if difference:
+                    paired=[r for r in selected if (basis!='per90' or (r.get('minutes') or 0)>0)
+                            and all(premium_stats.number(r['stats'].get(k)) is not None for k in (metric,secondary))]
+                    both=analytics.metrics(paired,[metric,secondary],is_player)
+                    a,b=both[metric][basis],both[secondary][basis]
+                    row.extend([round(a-b,4) if None not in (a,b) else None,len(paired)])
+            if multi:
+                row.append(scope[0] if len({s for _,s in scopes})==1 else ' · '.join(scope))
+            eligible.append((sign*stat[basis],-stat['covered'],row))
+            stamp = max(r['date'] for r in selected if r['stats'].get(metric) is not None)
+            latest = max(latest or stamp,stamp)
+        if latest:
+            dates.append(latest)
+        values.extend(eligible)
+        best = min(eligible) if eligible else None
+        breakdown.append([*scope,candidates,len(eligible),latest,
+                          best[2][0] if best else None,sign*best[0] if best else None])
+    values.sort()
+    order = {'mean':'media per gara','per90':'valore per 90′','total':'totale'}[basis]
+    note = f'{len(values)} profili idonei su {sum(r[2] for r in breakdown)}. Ordine per {order} '
+    note+=('crescente' if sign==1 else 'decrescente')+' · '+VENUES[options['venue']]
+    if options['minimum']:
+        note+=f" · Almeno {options['minimum']} minuti con dato"
     if options['last_n']:
         note+=f" · Ultime {options['last_n']} per profilo"
-    if not values:
-        note+=' · Nessun valore rilevato.'
-    return public_report(dict(league=scope[0],season=scope[1],revision=archive.revision,
-        latest=source[-1]['date'] if source else None,title=LABELS[metric]+' · '+TOPICS[options['topic']],
-        columns=['Giocatore' if is_player else 'Squadra','Totale','Media','Con dato','Gare'],
-        rows=values[:10],tool=options['topic'],note=note))
+    if len(values)>25:
+        note+=' · Primi 25 in tabella'
+    columns = ['Giocatore' if is_player else 'Squadra',LABELS[metric]+' · totale','Media','Con dato','Gare']
+    if is_player:
+        columns+=['Per 90′','Min. con dato']
+    if secondary:
+        columns += [LABELS[secondary]+' · '+order,'Con dato']
+        if difference:
+            columns += [LABELS[metric]+' − '+LABELS[secondary],'Gare comuni']
+    if multi:
+        columns.append('Campionato')
+    return public_report(dict(**scope_label(scopes),revision=archive.revision,
+        latest=max(dates,default=None),title=LABELS[metric]+' · '+TOPICS[options['topic']],
+        columns=columns, rows=[r for _,_,r in values[:25]],tool=options['topic'],note=note,
+        detail=dict(title='Copertura e primo profilo per campionato',
+                    columns=['Campionato','Stagione','Profili','Idonei','Ultimo dato','Primo','Valore'],
+                    rows=breakdown)))
 
 
-def analyze(data,snapshot):
-    archive=analytics.archive_for(snapshot)
-    options=resolve_request(data,archive)
-    if options['topic'] in ('ranking','scorers'):
-        return ranking(data['question'],archive,options)
-    league,season,team = (options[k] for k in ('league','season','team'))
-    topic,n,venue = (options[k] for k in ('topic','last_n','venue'))
-    base = dict(league=league,season=season)
+def club_scope(archive,scopes,club):
+    matches = [scope for scope in scopes if any(r['team']==club for r in archive.teams[scope])]
+    if len(matches)!=1:
+        raise SelectionError('Indica il campionato della squadra.')
+    return matches[0]
+
+
+def profile(archive, options):
+    topic, n, venue = (options[k] for k in ('topic','last_n','venue'))
+    player = topic=='player'
+    split = topic=='split' or player and options['split']
+    if player:
+        groups = options['players']
+        labels = [g[-1]['name']+' · '+g[-1]['team'] for _,g in groups]
+        keys = analytics.PLAYER
+        if split and len(groups)>1:
+            raise SelectionError('Per dividere tra casa e trasferta seleziona un solo giocatore.')
+    else:
+        labels = options['clubs'][:2 if topic=='compare' else 1]
+        groups = []
+        for club in labels:
+            scope = club_scope(archive,options['scopes'],club)
+            groups.append((scope,[r for r in archive.teams[scope] if r['team']==club]))
+        keys = ('xg','xga','xgd') if topic=='xg' else analytics.TEAM
+    scopes = list(dict.fromkeys(scope for scope,_ in groups))
+    title = ' vs '.join(labels)
+    if split:
+        title+=' · Casa e trasferta'
+        groups = groups*2
+        labels = ['Casa','Trasferta']
+    venues = ['home','away'] if split else [venue]*len(groups)
+    selected = [analytics.select(g,v,n) for (_,g),v in zip(groups,venues)]
+    stats = [analytics.metrics(g,keys,player) for g in selected]
+    metric = options['metric']
+    if metric in keys:
+        keys = sorted(keys,key=lambda key:key!=metric)
+    compare = len(groups)>1
+    if compare:
+        basis = 'per90' if player and options['basis']=='per90' else 'mean'
+        columns = ['Metrica',labels[0],'Gare',labels[1],'Gare']
+        rows = [[LABELS[k],stats[0][k][basis],stats[0][k]['covered'],
+                 stats[1][k][basis],stats[1][k]['covered']] for k in keys]
+        note = 'Valori per 90′' if basis=='per90' else 'Medie per gara con dato'
+    else:
+        columns = ['Metrica','Totale','Media','Con dato']+(['Per 90′'] if player else [])
+        rows = [[LABELS[k],item['total'],item['mean'],item['covered']]+([item['per90']] if player else [])
+                for k in keys for item in [stats[0][k]]]
+        note = f'{len(selected[0])} '+('presenze' if player else 'partite')
+        if player:
+            minutes = [r['minutes'] for r in selected[0] if (r.get('minutes') or 0)>0]
+            if minutes:
+                note+=f' · {sum(minutes)} minuti in {len(minutes)} presenze con minutaggio'
+    if not split:
+        note+=' · '+VENUES[venue]
+    if n:
+        note+=f' · Ultime {n} per profilo'
+    if not any(item['covered'] for result in stats for item in result.values()):
+        rows=[]
+    # Additional reference window, computed on the same club and venue.
+    trend = []
+    for label,(_,group),v in zip(labels,groups,venues):
+        season = analytics.select(group,v,0)
+        focus = [key for key in keys if key in (metric,'goals','shots-on-target','xg','assists' if player else 'goals-conceded')]
+        recent = analytics.metrics(season[-5:],focus)
+        full = analytics.metrics(season,focus)
+        for key in focus:
+            if full[key]['covered']:
+                trend.append([label,LABELS[key],recent[key]['mean'],recent[key]['covered'],
+                              full[key]['mean'],full[key]['covered']])
+    tool = dict(player='compare_players' if compare else 'get_player_stats',compare='compare_teams',
+                split='get_home_away_stats',team='get_team_stats',xg='get_expected_goals')[topic]
+    return public_report(dict(**scope_label(scopes),revision=archive.revision,tool=tool,title=title,
+        columns=columns,rows=rows,note=note,
+        latest=max((r['date'] for group in selected for r in group),default=None),
+        detail=dict(title='Medie per gara nella stessa sede · ultime 5 e stagione',
+                    columns=['Profilo','Metrica','Ultime 5','Con dato','Stagione','Con dato'],rows=trend)))
+
+
+def analyze(data,snapshot,*,plan=None):
+    archive = analytics.archive_for(snapshot)
+    options = resolve_request(data,archive,plan=plan)
+    topic = options['topic']
+    if topic in ('ranking','scorers'):
+        return ranking(archive,options)
+    if topic in ('team','player','compare','split','xg'):
+        return profile(archive,options)
+    scopes = options['scopes']
+    team = options['clubs'][0] if options['clubs'] else ''
+    if team and topic not in ('coverage','matchups'):
+        scopes = [club_scope(archive,scopes,team)]
+    reports = [league_report(snapshot,scope,team,topic,options['last_n']) for scope in scopes]
+    if len(reports)==1:
+        return reports[0]
+    rows = [[*r,lg,s] for (lg,s),report in zip(scopes,reports) for r in report['rows']]
+    if topic=='matchups':
+        rows.sort(key=lambda r:-max(x for x in r[3:5] if x is not None))
+    elif topic=='elo':
+        rows.sort(key=lambda r:-r[1])
+    elif topic in ('next','patterns','odds'):
+        rows.sort(key=lambda r:r[0] or '',reverse=topic=='odds')
+    sources = [r for r in reports if r['rows']]
+    first = (sources or reports)[0]
+    return dict(first,**scope_label(scopes),columns=first['columns']+['Campionato','Stagione'],
+                latest=max((r['latest'] for r in sources if r['latest']),default=None),
+                rows=rows if topic=='coverage' else rows[:25],
+                note=f'{len(sources)}/{len(scopes)} campionati con dati. '+first['note']+
+                     (' Prime 25 righe.' if len(rows)>25 and topic!='coverage' else ''),
+                explainable=all(r['explainable'] for r in reports))
+
+
+def league_report(snapshot,scope,team,topic,n):
+    base = dict(league=scope[0],season=scope[1])
     def read(name,**args):
         return analytics.read(name,{**base,**args},snapshot)
 
     note = ''
     title = TOPICS[topic]
     rows = []
-    if topic in ('team','player','xg'):
-        args = dict(team=team,venue=venue,last_n=n)
-        if topic=='player':
-            result = read('get_player_stats',player=options['player'],**args)
-            if result.get('status')=='ambiguous':
-                raise SelectionError('Specifica nome e squadra. '+', '.join(c['name']+' ('+c['team']+')' for c in result['candidates']))
-            if not result.get('player'):
-                raise SelectionError('Giocatore non trovato per i filtri selezionati.')
-            title = result['player']+' · '+result['team']
-            note = f"{result['appearances']} presenze · {result['minutes'] if result['minutes'] is not None else '—'} minuti · {VENUES[venue]}"
-        else:
-            result = read('get_expected_goals' if topic=='xg' else 'get_team_stats',**args)
-            title = team+' · '+VENUES[venue]
-            note = f"{result['matches']} partite di campionato"
-        columns = ['Metrica','Totale','Media','Con dato']+(['Per 90′'] if topic=='player' else [])
-        for key,item in result['stats'].items():
-            rows.append([LABELS[key],item['total'],item['mean'],item['covered']]+([item['per90']] if topic=='player' else []))
-    elif topic in ('compare','split'):
-        if topic=='compare':
-            result = read('compare_teams',team=team,opponent=options['opponent'],last_n=n)
-            first,second = result['teams']
-            labels = [first['team'],second['team']]
-            note = 'Medie contro tutti gli avversari, in casa e fuori.'
-        else:
-            result = read('get_home_away_stats',team=team,last_n=n)
-            first,second = result['home'],result['away']
-            labels = ['Casa','Trasferta']
-            title = team+' · Casa e trasferta'
-            note = 'Medie per gara in ciascuna sede.'
-        columns = ['Metrica',labels[0],'Gare',labels[1],'Gare']
-        for key,a in first['stats'].items():
-            b=second['stats'][key]
-            rows.append([LABELS[key],a['mean'],a['covered'],b['mean'],b['covered']])
-    elif topic=='form':
+    if topic=='form':
         result=read('get_recent_form',team=team,last_n=n or 5)
         title=team+' · Forma recente'
         columns=['Data','Avversaria','Campo','Gol','Subiti','Esito']
@@ -261,12 +485,12 @@ def analyze(data,snapshot):
         rows=[[g['fixtures'],g['latest_result'],g['appearances'],g['latest_roster']] for g in result['leagues']]
         note='Rosa completa indica almeno 11 giocatori registrati per parte.'
     elif topic=='matchups':
-        result=read('rank_shots_on_target_matchups',last_n=n,days_ahead=7,min_matches=5,limit=10)
+        result=read('rank_shots_on_target_matchups',last_n=n,days_ahead=7,min_matches=5,limit=25)
         columns=['Data','Casa','Trasferta','Indice casa','Indice ospite']
         rows=[[m['fixture']['date'],m['home']['team'],m['away']['team'],m['indices']['home'],m['indices']['away']] for m in result['matches']]
         note='Prossimi 7 giorni. Media dei tiri in porta fatti e concessi nella sede di gara, minimo 5 osservazioni per parte.'
     elif topic=='next':
-        result=read('get_next_matches',team=team,limit=10)
+        result=read('get_next_matches',team=team,limit=25)
         columns=['Data','Casa','Trasferta','Calcio di inizio UTC']
         rows=[[g['date'],g['home'],g['away'],g.get('kickoff')] for g in result['fixtures']]
     elif topic=='elo':
@@ -281,13 +505,13 @@ def analyze(data,snapshot):
         rows=[[r['name'],r['category'],r['expected_end']] for r in result.get('absences',[])]
         note=result.get('message') or 'L’assenza di segnalazioni non conferma la disponibilità.'
     elif topic=='patterns':
-        result=read('detect_patterns',team=team,limit=10)
+        result=read('detect_patterns',team=team,limit=25)
         columns=['Data','Squadra','Avversaria','Metrica','Prodotti','Concessi']
         rows=[[r['date'],r['team'],r['opponent'],LABELS.get(r['metric'],r['metric']),r['produced'],r['conceded']]
               for r in result.get('signals',[])]
         note='Segnali statistici sulle ultime 10 partite.'
     elif topic=='odds':
-        result=read('get_historical_odds',team=team,limit=10)
+        result=read('get_historical_odds',team=team,limit=25)
         columns=['Data','Casa','Trasferta','1','X','2']
         for r in result.get('history',[]):
             prices=r['odds'].get('pre',{}).get('1x2') or [None]*3
@@ -303,15 +527,10 @@ def analyze(data,snapshot):
                 if model:=result.get(key):
                     rows.append([label,*[round(x*100,1) for x in model['probabilities_1x2']],*model['goals']])
             note='Stime di modello elaborate il '+str(result.get('trained','—'))
-    if n and topic in ('player','team','xg','compare','split','matchups'):
+    if n and topic=='matchups':
         note+=f' · Finestra richiesta {n}'
     if not rows:
         note=result.get('reason') or ('Nessun dato per questi filtri. '+note)
-    if topic in ('team','xg','player','compare','split') and not any(
-        row[1] is not None or (topic in ('compare','split') and row[3] is not None) for row in rows
-    ):
-        note='Nessun dato per questi filtri. '+note
-        rows=[]
     latest=result.get('latest_appearance') or result.get('latest') or result.get('latest_league_result')
     if topic=='coverage' and rows:
         latest=rows[0][1]

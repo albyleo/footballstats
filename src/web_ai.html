@@ -7,9 +7,9 @@
   <meta name="robots" content="noindex,nofollow">
   <title>MyCombo AI | MyCombo srl</title>
   <link rel="icon" href="/static/owl-logo.svg">
-  <link rel="stylesheet" href="/static/web-ai.css">
+  <link rel="stylesheet" href="/static/web-ai.css?v=2">
   <script defer src="/static/web-session.js?v=3"></script>
-  <script defer src="/static/web-ai.js"></script>
+  <script defer src="/static/web-ai.js?v=2"></script>
 </head>
 <body>
   <header class="app-header">
@@ -23,35 +23,52 @@
       <p class="source" id="revision">Connessione all’archivio…</p>
     </div>
     <form id="analysis">
-      <aside>
-        <h2>Archivio</h2>
+      <details class="scope" id="scope">
+        <summary>Archivio e filtri facoltativi</summary>
+        <aside>
+        <div class="kinds" role="group" aria-label="Tipo di profilo">
+          <button type="button" data-kind="auto" aria-pressed="true">Auto</button>
+          <button type="button" data-kind="teams" aria-pressed="false">Squadre</button>
+          <button type="button" data-kind="players" aria-pressed="false">Calciatori</button>
+        </div>
         <label>Campionato e stagione<select id="league" required></select></label>
-        <label>Tipo di analisi<select id="topic"></select></label>
+        <p id="coverage"></p>
+        <label id="club-label">Squadra<select id="team"></select></label>
+        <label id="opponent-label">Seconda squadra<select id="opponent"></select></label>
+        <div id="people" hidden>
+          <label>Calciatore<input id="player" list="players" autocomplete="off" placeholder="Cerca per nome o cognome" maxlength="160"></label>
+          <label>Confronta con<input id="player2" list="players" autocomplete="off" placeholder="Secondo calciatore" maxlength="160"></label>
+          <datalist id="players"></datalist>
+        </div>
         <details id="filters">
-          <summary>Filtri facoltativi</summary>
-          <label>Squadra<select id="team"></select></label>
-          <label>Seconda squadra<select id="opponent"></select></label>
-          <label>Giocatore<input id="player" autocomplete="off" placeholder="Nome o cognome" maxlength="96"></label>
+          <summary>Analisi e filtri</summary>
+          <label>Tipo di analisi<select id="topic"></select></label>
+          <label>Statistica principale<select id="metric"></select></label>
+          <label>Ordina classifica per<select id="basis"></select></label>
+          <label id="min-label" hidden>Minuti con dato in classifica<input id="min_minutes" type="number" min="0" max="6000" step="1" value="0"></label>
           <div class="pair">
             <label>Periodo<select id="window"><option value="0">Stagione</option><option value="5">Ultime 5</option><option value="10">Ultime 10</option><option value="20">Ultime 20</option></select></label>
             <label>Campo<select id="venue"><option value="all">Tutti</option><option value="home">Casa</option><option value="away">Trasferta</option></select></label>
           </div>
-          <p>Periodo e campo si applicano alle statistiche di squadra e giocatore. I confronti usano entrambe le sedi.</p>
+          <p>Periodo e campo si applicano ai profili e alle classifiche statistiche. Le ultime gare sono calcolate per ciascun profilo.</p>
           <button type="button" class="quiet" id="reset">Azzera filtri</button>
         </details>
-      </aside>
+        </aside>
+      </details>
       <section>
         <div class="ask">
           <label for="question">Cosa vuoi analizzare?</label>
-          <textarea id="question" rows="3" maxlength="360" placeholder="Scrivi una domanda sul campionato selezionato…" required></textarea>
+          <textarea id="question" rows="4" maxlength="360" placeholder="Scrivi liberamente la tua domanda sulle squadre o sui calciatori…" required></textarea>
           <div class="bar">
-            <select id="model" aria-label="Modello per il commento"><option value="local">Solo dati MyCombo</option></select>
+            <select id="model" aria-label="Modello per l’analisi"><option value="local">Solo dati MyCombo</option></select>
             <span id="quota"></span>
             <button type="submit" id="send" disabled>Analizza <span aria-hidden="true">↗</span></button>
           </div>
         </div>
         <p id="privacy"></p>
-        <div id="examples" aria-label="Esempi di domande"></div>
+        <details id="suggestions"><summary>Idee per iniziare</summary>
+          <div id="examples" aria-label="Esempi di domande"></div>
+        </details>
         <p id="message" role="status" aria-live="polite"></p>
         <div id="answers"></div>
       </section>
@@ -59,12 +76,16 @@
   </main>
   <template id="answer">
     <article>
-      <p class="overline meta"></p>
+      <div class="result-head"><p class="overline meta"></p><span class="state"></span></div>
       <h2></h2>
       <p class="asked"></p>
       <div class="comment" hidden></div>
       <p class="notice"></p>
       <div class="scroll" tabindex="0" role="region" aria-label="Risultati"><table></table></div>
+      <details class="detail" hidden open>
+        <summary></summary>
+        <div class="scroll" tabindex="0" role="region" aria-label="Approfondimento"><table></table></div>
+      </details>
       <footer></footer>
     </article>
   </template>

@@ -22,11 +22,12 @@ def build(digest,data):
     snapshot = cloud_store.SNAPSHOTS.get()
     if data is None:
         return dict(topics=ai_analysis.TOPICS,leagues=ai_analysis.catalog(snapshot),
+                    metrics={kind:{k:ai_analysis.LABELS[k] for k in keys}
+                             for kind,keys in [('players',ai_analysis.analytics.PLAYER),
+                                               ('teams',ai_analysis.analytics.TEAM)]},
                     models={name:model[1] for name,model in cloudflare_ai.MODELS.items()},
                     usage=cloudflare_ai.status(digest),revision=snapshot['revision'])
-    report=ai_analysis.analyze(data,snapshot)
-    explanation=cloudflare_ai.explain(digest,data.get('model','local'),data['question'].strip(),report)
-    return dict(report=report,explanation=explanation)
+    return cloudflare_ai.assistance(digest,data,snapshot)
 
 
 async def api(request):
