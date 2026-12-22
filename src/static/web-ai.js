@@ -82,6 +82,7 @@
       'Classifica dei giocatori per xG in trasferta.',
       'Chi ha più assist per gara?'
     ]:[
+      'Prossimi incontri con tiri in porta fatti in casa sopra la media e tiri in porta subiti in trasferta sopra la media.',
       a && b && 'Confronta '+a+' e '+b+' sui tiri in porta fatti e subiti.',
       'Quali squadre hanno subito più tiri in porta?',
       kind==='auto'&&'Quali giocatori hanno più assist ogni 90 minuti con almeno 450 minuti?',
@@ -101,8 +102,44 @@
       el('examples').append(btn);
     }
   }
+  function updateCriteria(){
+    const active=el('topic').value==='matchups';
+    const manual=active&&el('rules').childElementCount>0;
+    el('criteria').hidden=!active;
+    el('rule-settings').hidden=!manual;
+    el('add-rule').hidden=el('rules').childElementCount>=4;
+    for (const id of ['basis','metric','venue']) el(id).closest('label').hidden=active;
+    for (const id of ['days','min_matches']) el(id).disabled=!manual;
+    el('question').required=!manual;
+  }
+  function addCriterion(){
+    if(el('rules').childElementCount>=4)return;
+    const row=el('criterion').content.firstElementChild.cloneNode(true);
+    const field=key=>row.querySelector('.'+key);
+    for(const [key,label] of Object.entries(config.metrics.teams)) field('stat').add(new Option(label,key));
+    const away=el('rules').childElementCount===1;
+    field('side').value=away?'away':'home';
+    field('stat').value=away?'shots-on-target-conceded':'shots-on-target';
+    field('ref').onchange=()=>{
+      const custom=field('ref').value==='value';
+      field('value').disabled=field('value').hidden=!custom;
+      field('value').required=custom;
+    };
+    row.querySelector('button').onclick=()=>{row.remove();updateCriteria();};
+    el('rules').append(row);
+    updateCriteria();
+  }
+  function resetCriteria(){
+    el('rules').replaceChildren();
+    el('logic').value='all';
+    el('days').value='7';
+    el('min_matches').value='5';
+    updateCriteria();
+  }
   function reset(){
-    groups=el('league').value==='all'?config.leagues.filter(g=>
+    const league=el('league').value;
+    groups=['all','top6'].includes(league)?config.leagues.filter(g=>
+      (league==='all'||config.main_leagues.includes(g.league))&&
       !config.leagues.some(other=>other.league===g.league&&other.season>g.season))
       :[config.leagues[Number(el('league').value)]];
     const playerMode=kind==='players';
@@ -129,6 +166,7 @@
     }
     el('venue').value='all';
     el('window').value='0';
+    resetCriteria();
     profiles();
     examples();
   }
@@ -167,6 +205,7 @@
         put('.comment',ai.answer);
       }
       let note=messages[ai.state];
+      if(ai.state==='empty'&&r?.tool==='filter_upcoming_matches') note='Nessun incontro selezionato. Controlla la copertura per campionato.';
       if(ai.state==='failed') note=(reasons[ai.reason]||reasons.invalid)+' Tentativo conteggiato, nessuna ripetizione automatica.';
       if(ai.state==='limit') note=(limit(ai,model)||'Quota insufficiente.')+' Ripristino alle 00:00 UTC.';
       if(ai.state==='local'&&usage.state!=='ready') note=messages[usage.state];
@@ -204,13 +243,25 @@
   el('analysis').onsubmit=async event=>{
     event.preventDefault();
     if (running||!groups.length) return;
-    const question=el('question').value.trim().replace(/\s+/g,' ');
+    const manual=el('topic').value==='matchups'&&el('rules').childElementCount>0;
+    const question=el('question').value.trim().replace(/\s+/g,' ')||
+      (manual?'Analizza gli incontri che soddisfano i criteri selezionati.':'');
     if (question.length<3) return feedback('Scrivi una domanda.',true);
-    const scope=el('league').value==='all'?{league:'all',season:''}:groups[0];
+    const league=el('league').value;
+    const scope=['all','top6'].includes(league)?{league,season:''}:groups[0];
     const params={question,kind,league:scope.league,season:scope.season,
       last_n:Number(el('window').value),min_minutes:Number(el('min_minutes').value)};
     for (const id of ['topic','team','opponent','player','player2','model','venue','metric','basis']) params[id]=el(id).value.trim();
     for(const id of ['player','player2']) params[id]=roster.get(params[id])||params[id];
+    if(manual){
+      params.logic=el('logic').value;
+      params.days=Number(el('days').value);
+      params.min_matches=Number(el('min_matches').value);
+      params.conditions=Array.from(el('rules').children,row=>{
+        const val=key=>row.querySelector('.'+key).value;
+        return [val('side'),val('stat'),val('op'),val('ref')==='avg'?'avg':Number(val('value'))];
+      });
+    }
     running=el('send').disabled=true;
     feedback(params.model==='local'?'Analisi dell’archivio…':'Selezione dei dati e analisi con '+config.models[params.model]+'…');
     try {
@@ -226,6 +277,8 @@
     if (!config.leagues.length) throw new Error('Nessuna competizione disponibile.');
     el('revision').textContent='Archivio / rev. '+config.revision;
     el('league').add(new Option('Tutti i campionati','all'));
+    if(config.main_leagues?.some(lg=>config.leagues.some(g=>g.league===lg)))
+      el('league').add(new Option('6 campionati principali','top6'));
     config.leagues.forEach((g,i)=>el('league').add(new Option(g.league+' · '+g.season,String(i))));
     for (const [name,label] of Object.entries(config.models)){
       const opt=new Option(label,name);
@@ -235,6 +288,8 @@
     if (usage.state==='ready') el('model').value=usage.budget>=220?'qwen':'glm';
     el('model').onchange=info;
     el('league').onchange=reset;
+    el('topic').onchange=resetCriteria;
+    el('add-rule').onclick=addCriterion;
     el('team').onchange=profiles;
     for(const btn of document.querySelectorAll('[data-kind]')) btn.onclick=()=>{kind=btn.dataset.kind;reset();};
     for (const id of ['player','player2']) el(id).oninput=el(id).onfocus=()=>suggest(el(id));

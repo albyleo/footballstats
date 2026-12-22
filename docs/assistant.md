@@ -8,6 +8,18 @@ Una seconda chiamata interpreta i risultati. La pagina riporta le tabelle, la co
 
 In **Solo dati MyCombo** Python interpreta la domanda e i filtri con regole locali. Questa modalità funziona anche senza credenziali Cloudflare.
 
+## Confronti condizionali
+
+Per trovare le prossime partite puoi scrivere «Cerca nei 6 campionati principali incontri con tiri in porta fatti in casa sopra la media e tiri in porta subiti in trasferta sopra la media». Il gruppo comprende Serie A, Premier League, La Liga, Bundesliga, Ligue 1 e Primeira Liga.
+
+In **Archivio e filtri facoltativi → Analisi e filtri → Prossimi incontri e filtri** puoi aggiungere fino a quattro criteri. Scegli casa o trasferta, statistica, confronto e soglia numerica o media della lega. Con **Tutte** ogni criterio deve essere verificato. Con **Almeno una** basta un criterio verificato. Puoi usare la tabella anche senza digitare una domanda.
+
+Ogni squadra è valutata nelle gare di campionato già disputate nella stessa sede e stagione. La media di riferimento è la somma dei valori disponibili divisa per il numero di osservazioni della lega nella stessa sede. La finestra delle ultime N gare si applica a ciascun club prima di escludere i dati mancanti. I confronti precedono gli arrotondamenti. Un valore pari alla media non supera il filtro «maggiore di».
+
+La selezione iniziale copre sette giorni di calendario UTC e richiede cinque gare con dato per ciascun criterio. Si possono scegliere fino a 31 giorni. Il riepilogo distingue partite assenti dal calendario, campioni insufficienti, orari incerti nella giornata corrente e partite che non superano i filtri. La copertura dipende dall'ultimo aggiornamento dell'archivio.
+
+Con criteri manuali o confronti espliciti riconosciuti, Python filtra tutto il calendario prima del commento. Se ci sono risultati serve al massimo una chiamata al modello. Se mancano risultati non viene prenotata quota. Per domande più articolate il modello può anche proporre criteri su classifiche di squadre e calciatori. In queste classifiche il riferimento è la media dei profili della lega sulla base scelta, prima di selezionare un club o limitare la tabella.
+
 ## Attivazione
 
 1. Per una nuova installazione segui la [guida agli accessi](web-access.md). Su un impianto aggiornato alla migrazione 008 esegui una sola volta `python scripts/setup_mcp.py ai-init` dal computer dell'amministratore. Verifica che lo schema privato rimanga escluso dalla Data API.

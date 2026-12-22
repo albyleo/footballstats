@@ -7,9 +7,9 @@
   <meta name="robots" content="noindex,nofollow">
   <title>MyCombo AI | MyCombo srl</title>
   <link rel="icon" href="/static/owl-logo.svg">
-  <link rel="stylesheet" href="/static/web-ai.css?v=2">
+  <link rel="stylesheet" href="/static/web-ai.css?v=3">
   <script defer src="/static/web-session.js?v=3"></script>
-  <script defer src="/static/web-ai.js?v=2"></script>
+  <script defer src="/static/web-ai.js?v=3"></script>
 </head>
 <body>
   <header class="app-header">
@@ -42,7 +42,18 @@
         </div>
         <details id="filters">
           <summary>Analisi e filtri</summary>
+          <div class="filter-grid">
           <label>Tipo di analisi<select id="topic"></select></label>
+          <div id="criteria" hidden>
+            <p>Confronta le medie per gara in casa e in trasferta con la media della stessa lega e sede, oppure con una soglia.</p>
+            <div id="rules"></div>
+            <button type="button" class="quiet" id="add-rule">+ Aggiungi criterio</button>
+            <div id="rule-settings" hidden>
+              <label>Condizioni<select id="logic"><option value="all">Tutte (E)</option><option value="any">Almeno una (O)</option></select></label>
+              <label>Prossimi giorni<input id="days" type="number" min="1" max="31" value="7"></label>
+              <label>Minimo gare con dato<input id="min_matches" type="number" min="1" max="38" value="5"></label>
+            </div>
+          </div>
           <label>Statistica principale<select id="metric"></select></label>
           <label>Ordina classifica per<select id="basis"></select></label>
           <label id="min-label" hidden>Minuti con dato in classifica<input id="min_minutes" type="number" min="0" max="6000" step="1" value="0"></label>
@@ -52,6 +63,7 @@
           </div>
           <p>Periodo e campo si applicano ai profili e alle classifiche statistiche. Le ultime gare sono calcolate per ciascun profilo.</p>
           <button type="button" class="quiet" id="reset">Azzera filtri</button>
+          </div>
         </details>
         </aside>
       </details>
@@ -74,6 +86,16 @@
       </section>
     </form>
   </main>
+  <template id="criterion">
+    <div class="rule">
+      <select aria-label="Sede" class="side"><option value="home">Casa</option><option value="away">Trasferta</option></select>
+      <select aria-label="Statistica" class="stat"></select>
+      <select aria-label="Confronto" class="op"><option value="gt">Maggiore di</option><option value="gte">Almeno</option><option value="lt">Minore di</option><option value="lte">Al massimo</option></select>
+      <select aria-label="Riferimento" class="ref"><option value="avg">Media lega</option><option value="value">Soglia</option></select>
+      <input aria-label="Soglia per gara" type="number" class="value" min="-10000" max="10000" step="any" hidden disabled>
+      <button type="button" class="quiet" aria-label="Elimina criterio">Rimuovi</button>
+    </div>
+  </template>
   <template id="answer">
     <article>
       <div class="result-head"><p class="overline meta"></p><span class="state"></span></div>

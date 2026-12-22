@@ -3,6 +3,7 @@ import json
 import re
 
 import ai_analysis as analysis
+import ai_filters
 import mcp_analytics as analytics
 from mcp_analytics import SelectionError
 
@@ -19,7 +20,7 @@ Un confronto include tutte le metriche di entrambi: non aggiungere profili singo
 team (tutte le statistiche), compare (team e opponent), split (casa/trasferta squadra),
 player (nome in player, eventuale player2 per confronto, split per casa/trasferta),
 ranking (ordina squadre), scorers (ordina calciatori, anche per metriche diverse dai gol),
-form (risultati squadra), next (calendario), matchups (incroci tiri in porta prossimi 7 giorni),
+form (risultati squadra), next (calendario semplice), matchups (prossimi incontri con filtri statistici),
 elo, forecast (prossima gara di team), patterns, coverage.
 Campi facoltativi: team, opponent, player, player2, leagues (array, ometti per tutte),
 season, last_n (1..38), venue (home/away), basis (total/mean/per90), min_minutes,
@@ -29,6 +30,12 @@ Usa solo nomi e filtri richiesti, mai restringere il campione arbitrariamente.
 Metriche comuni: goals,shots-total,shots-on-target,fouls,yellowcards,xg.
 Squadre: goals-conceded,first-half-goals,shots-on-target-conceded,shots-conceded,corners,xga,xgd.
 Calciatori: assists,fouls-drawn,xa,npxg,key-passes,xg-chain,xg-buildup.
+Usa matchups per FILTRARE partite future. Confronti su medie per gara nella rispettiva sede.
+Esempio {"reads":[{"topic":"matchups","conditions":[["home","shots-on-target","gt","avg"],["away","shots-on-target-conceded","gt","avg"]]}]}.
+Da 1 a 4 conditions insieme nella stessa lettura: [lato,metrica,gt/gte/lt/lte,"avg" o numero].
+avg = media del campionato. Sopra gt, sotto lt, almeno gte, al massimo lte. logic: all (default) o any.
+Lato home/away per matchups, team per ranking, player per scorers. days (1..31, default 7) solo matchups.
+Per i 6 principali usa leagues:["top6"]. Non omettere i filtri.
 Se mancano informazioni indispensabili o servono dati estranei restituisci {"clarify":"breve domanda o limite in italiano"}."""
 
 
@@ -70,9 +77,15 @@ def parse(answer):
     if set(plan)!={'reads'} or not isinstance(plan['reads'],list) or not 1<=len(plan['reads'])<=3:
         raise InvalidPlan()
     for read in plan['reads']:
-        if not isinstance(read,dict) or set(read)-FIELDS or not isinstance(read.get('topic'),str) or read['topic'] not in READS:
+        if not isinstance(read,dict) or set(read)-FIELDS-ai_filters.FIELDS or not isinstance(read.get('topic'),str) or read['topic'] not in READS:
             raise InvalidPlan()
+        try:
+            ai_filters.validate(read,read['topic'])
+        except SelectionError:
+            raise InvalidPlan() from None
         for key,value in read.items():
+            if key in ai_filters.FIELDS:
+                continue
             if key=='leagues':
                 if not isinstance(value,list) or len(value)>24 or any(
                         not isinstance(lg,str) or not 1<=len(lg)<=96 or not lg.isprintable() for lg in value):
@@ -95,13 +108,20 @@ def parse(answer):
 def run(plan,data,snapshot):
     reports=[]
     for read in plan['reads']:
-        query={k:v for k,v in read.items() if k not in ('leagues','ascending','split','secondary')}
+        query={k:v for k,v in read.items() if k not in ('leagues','ascending','split','secondary')
+               and k not in ai_filters.FIELDS}
         query['question']='Analisi'
         for key in ('league','season','topic','team','opponent','player','player2','metric','venue','last_n',
                     'basis','min_minutes'):
             if data.get(key) not in (None,'','auto','all',0):
                 query[key]=data[key]
         topic=query['topic']
+        if 'conditions' in data:
+            read={**read,**{k:data[k] for k in ai_filters.FIELDS if k in data}}
+        ai_filters.validate(read,topic)
+        if query.get('league') is None and (read.get('leagues')==['top6'] or
+                ai_filters.main_leagues(analysis.words(data.get('question','')))):
+            query['league']='top6'
         if topic in ('ranking','scorers'):
             keys=analytics.TEAM if topic=='ranking' else analytics.PLAYER
             if query.get('metric') not in keys or read.get('secondary',keys[0]) not in keys:

@@ -25,9 +25,15 @@ form{display:flex;flex-direction:column;gap:14px;max-width:950px;margin:auto}
 .scope #people,.scope #filters,.scope #coverage{grid-column:1/-1}
 .scope #people{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .scope aside label{margin-top:0}
-.scope #filters[open]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.scope .filter-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
 .scope #filters summary,.scope #filters p{grid-column:1/-1}
 .scope .quiet{text-align:left}
+#criteria{grid-column:1/-1;border-block:1px solid var(--line);padding-bottom:14px;min-width:0}
+#rule-settings,.rule{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-items:center;margin-top:12px}
+.rule{grid-template-columns:1fr 1.65fr 1.15fr 1.1fr auto auto;margin-bottom:12px}
+.rule input,.rule select{min-width:0;margin:0;padding:9px 6px;font-size:14px}
+.rule input{max-width:85px}
+.rule button{font-size:13px}
 section,aside,label,select{min-width:0}
 aside,.ask,article{background:var(--panel);border:1px solid var(--line);padding:24px}
 aside{border-top:2px solid var(--lime)}
@@ -80,6 +86,8 @@ article{scroll-margin:20px}
 .detail summary{color:var(--lime);margin-bottom:10px}
 .scroll table{width:100%}
 @media(max-width:850px){
+  .rule,#rule-settings{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .rule{padding-bottom:12px;border-bottom:1px solid var(--line)}
   .kinds{margin-top:0}
   #people{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   #coverage{margin:0}
@@ -93,7 +101,8 @@ article{scroll-margin:20px}
   input,aside select,textarea,.bar select,.pair select{font-size:16px}
 }
 @media(max-width:520px){
-  .scope aside,.scope #people,.scope #filters[open]{grid-template-columns:minmax(0,1fr)}
+  .scope aside,.scope #people,.scope .filter-grid{grid-template-columns:minmax(0,1fr)}
+  #rule-settings label:first-child{grid-column:1/-1}
   .app-header{gap:9px}nav button{padding:6px 9px}
   .bar select{width:100%}#send{min-width:122px}
   .top{gap:8px}.source{font-size:11px}

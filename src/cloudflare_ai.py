@@ -216,13 +216,21 @@ def assistance(digest,data,snapshot):
     config=credentials()
     if not config:
         return local_result(data,snapshot,{'state':'offline'})
+    direct=ai_analysis.direct_filters(data)
+    # A fully specified filter needs only the analysis call. Evaluate before
+    # reserving quota, so empty results and invalid selections cost nothing.
+    if direct:
+        report=ai_analysis.analyze(data,snapshot)
+        if not report['rows']:
+            return dict(report=report,explanation={'state':'empty','calls':0})
     planning=ai_planner.instructions(data,snapshot)
     if re.search(r'@|https?://|bearer\s|password|api[_ -]?key|token|secret|[A-Za-z0-9_-]{32,}',
                  planning[1]['content'],re.I):
         return dict(report=None,explanation={'state':'private'})
-    if byte_count(planning)>PLAN_BYTES:
+    if not direct and byte_count(planning)>PLAN_BYTES:
         return dict(report=None,explanation={'state':'oversize'})
-    key=fingerprint([MODELS[model][0],snapshot['revision'],planning,SYSTEM])
+    key=fingerprint([MODELS[model][0],snapshot['revision'],planning,SYSTEM,
+                     fingerprint(report) if direct else None])
     try:
         admission=reserve(digest,model,key)
         state=admission.get('state')
@@ -244,7 +252,9 @@ def assistance(digest,data,snapshot):
     try:
         if state=='cached':
             entry=json.loads(cached)
-            plan=ai_planner.parse(compact(entry['plan']))
+            plan={} if direct else ai_planner.parse(compact(entry['plan']))
+        elif direct:
+            plan={}
         else:
             if not ticket:
                 return dict(report=None,explanation={'state':'unavailable'})
@@ -255,7 +265,7 @@ def assistance(digest,data,snapshot):
         if 'clarify' in plan:
             context.update(state='clarify',answer=plan['clarify'])
         else:
-            reports=ai_planner.run(plan,data,snapshot)
+            reports=[report] if direct else ai_planner.run(plan,data,snapshot)
             if not all(r.get('explainable',True) for r in reports):
                 context.update(state='restricted')
             elif not any(r['rows'] for r in reports):
@@ -267,11 +277,15 @@ def assistance(digest,data,snapshot):
                 else:
                     context.update(answer=entry['answer'],sizes=entry['sizes'])
             else:
-                budget=remaining_budget(model,planning,usage)
+                if direct:
+                    inp,_,reserved=PRICES[model]
+                    budget=reserved*1_000_000-96*inp
+                else:
+                    budget=remaining_budget(model,planning,usage)
                 chat,cap=synthesis(question,reports,model,budget)
                 tables=json.loads(chat[1]['content'])['tables']
                 sizes=[[len(t['rows']),len(t.get('detail',{}).get('rows',[]))] for t in tables]
-                context['calls']=2
+                context['calls']+=1
                 answer=complete(config,model,chat,maximum=cap)
                 if not answer:
                     raise ModelError('invalid')

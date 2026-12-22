@@ -7,6 +7,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
 import ai_analysis
+import ai_filters
 import cloud_store
 import cloudflare_ai
 import mcp_endpoint
@@ -21,7 +22,7 @@ async def page(request):
 def build(digest,data):
     snapshot = cloud_store.SNAPSHOTS.get()
     if data is None:
-        return dict(topics=ai_analysis.TOPICS,leagues=ai_analysis.catalog(snapshot),
+        return dict(topics=ai_analysis.TOPICS,leagues=ai_analysis.catalog(snapshot),main_leagues=ai_filters.MAIN,
                     metrics={kind:{k:ai_analysis.LABELS[k] for k in keys}
                              for kind,keys in [('players',ai_analysis.analytics.PLAYER),
                                                ('teams',ai_analysis.analytics.TEAM)]},
